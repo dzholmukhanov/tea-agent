@@ -1,0 +1,8 @@
+# OS files
+.DS_Store
+
+# Local full specification (ignored intentionally)
+tea_agent_specification.md
+
+# Secrets and local environment
+.env
