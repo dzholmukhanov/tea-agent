@@ -1,8 +1,38 @@
-# OS files
+# OS & editor files
 .DS_Store
+*.swp
+*.swo
+*~
 
 # Local full specification (ignored intentionally)
 tea_agent_specification.md
 
-# Secrets and local environment
+# Secrets & local environment
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*credentials*.json
+*token*.json
+
+# Personal runtime configs & living skills (never commit)
+config/users.yaml
+config/schedules.yaml
+config/tokens/
+config/oauth/
+data/
+
+# Untrusted browser state / cookies
+**/user_data_dir/
+**/.playwright/
+
+# Python & tooling caches
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/

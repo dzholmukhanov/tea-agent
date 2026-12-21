@@ -1,0 +1,20 @@
+# Copy to config/schedules.yaml and customize cron jobs.
+# NEVER commit config/schedules.yaml to Git.
+
+version: 1
+timezone: UTC
+
+schedules:
+  - id: morning-weather-brief
+    enabled: true
+    cron: "30 6 * * 1-5"
+    skill: morning_weather.md
+    target_chat_id: -1000000000001
+    prompt: "Check today's forecast and summarize clothing/gear recommendations."
+
+  - id: weekly-curated-books
+    enabled: false
+    cron: "0 10 * * 0"
+    skill: curated_bookstores.yaml
+    target_chat_id: -1000000000001
+    prompt: "Check configured bookstores for notable new arrivals."

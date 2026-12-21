@@ -1,0 +1,30 @@
+# Copy to config/users.yaml and fill in real Telegram IDs.
+# NEVER commit config/users.yaml to Git.
+
+version: 1
+
+# Allowlisted shared group chats (personal-scoped tools like Gmail are automatically stripped here)
+groups:
+  - id: -1000000000001
+    name: household-group
+    allowed_scopes:
+      - shared
+
+# Allowlisted individual users for private DMs
+users:
+  - id: alice
+    telegram_user_id: 100000001
+    role: admin
+    allowed_scopes:
+      - personal
+      - shared
+    # Token path inside the trusted mcp-gmail container (never mounted into orchestrator)
+    gmail_token_path: /run/tokens/alice_gmail.json
+
+  - id: bob
+    telegram_user_id: 100000002
+    role: member
+    allowed_scopes:
+      - personal
+      - shared
+    gmail_token_path: /run/tokens/bob_gmail.json

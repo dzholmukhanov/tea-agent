@@ -1,0 +1,13 @@
+# 4K Media & Streaming Stack (--profile media)
+#
+# Wave 1 implements:
+#   - jellyfin, seerr, radarr, recyclarr, prowlarr, bazarr, gluetun, qbittorrent
+#
+# Hard invariants:
+#   - All services run as MEDIA_UID:MEDIA_GID (distinct from ASSISTANT_UID)
+#   - cap_drop: [ALL] and security_opt: [no-new-privileges:true] on every service
+#   - qbittorrent runs exclusively with network_mode: service:gluetun and optional UNTRUSTED_RUNTIME
+#   - Only seerr attaches to media_bridge (internal: true)
+#   - Jellyfin mounts /data/media read-only
+
+services: {}

@@ -1,0 +1,50 @@
+# tea-agent root Docker Compose entry point
+#
+# Profiles:
+#   --profile assistant    Core Telegram assistant, DB, trusted MCP servers, pdf-parser
+#   --profile media        4K media acquisition & streaming stack (stacks/media/compose.yml)
+#   --profile cart-worker  Opt-in browser automation sandbox for online shopping carts
+#
+# Hard invariants (verified by tests/test_invariants.py):
+#   - Never mount /var/run/docker.sock
+#   - Every service runs as non-root (ASSISTANT_UID vs MEDIA_UID) with cap_drop: [ALL]
+#     and security_opt: [no-new-privileges:true]
+#   - assistant_internal and media_bridge MUST remain internal: true
+#   - media_bridge connects ONLY mcp-media <-> seerr
+#   - pdf-parser MUST use network_mode: none
+#   - qbittorrent MUST use network_mode: service:gluetun
+#   - Untrusted containers (cart-worker, pdf-parser, qbittorrent) support UNTRUSTED_RUNTIME
+
+name: tea-agent
+
+x-hardened-common: &hardened-common
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+
+x-assistant-defaults: &assistant-defaults
+  <<: *hardened-common
+  user: "${ASSISTANT_UID:-10001}:${ASSISTANT_GID:-10001}"
+  environment:
+    TZ: "${TZ:-UTC}"
+    LANGSMITH_TRACING: "${LANGSMITH_TRACING:-false}"
+    LANGSMITH_GATEWAY: "${LANGSMITH_GATEWAY:-}"
+
+x-untrusted-defaults: &untrusted-defaults
+  <<: *hardened-common
+  runtime: "${UNTRUSTED_RUNTIME:-runc}"
+  user: "${ASSISTANT_UID:-10001}:${ASSISTANT_GID:-10001}"
+
+networks:
+  # Internal network for orchestrator, DB, and trusted MCP servers (no direct internet egress)
+  assistant_internal:
+    internal: true
+  # Strictly scoped bridge connecting ONLY mcp-media to seerr
+  media_bridge:
+    internal: true
+
+# Wave 1 will wire stacks/media/compose.yml and populate services below under
+# profiles: [assistant], [media], and [cart-worker].
+services: {}

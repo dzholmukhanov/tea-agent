@@ -1,0 +1,34 @@
+title = "tea-agent gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "telegram-bot-token"
+description = "Telegram Bot API token"
+regex = '''\b[0-9]{8,10}:[A-Za-z0-9_-]{35}\b'''
+tags = ["secret", "telegram"]
+
+[[rules]]
+id = "gmail-send-scope-forbidden"
+description = "Forbidden gmail.send OAuth scope (violates AGENTS.md invariant)"
+regex = '''gmail\.send'''
+tags = ["invariant", "oauth"]
+
+[[rules]]
+id = "wireguard-private-key-assignment"
+description = "WireGuard private key value"
+regex = '''(?i)WIREGUARD_PRIVATE_KEY\s*=\s*[A-Za-z0-9+/]{42,44}='''
+tags = ["secret", "vpn"]
+
+[allowlist]
+description = "Allowlist example templates and invariant test fixtures"
+paths = [
+  '''^\.env\.example$''',
+  '''^config/.*\.example\.yaml$''',
+  '''^AGENTS\.md$''',
+  '''^ROADMAP\.md$''',
+  '''^docs/contracts/.*\.md$''',
+  '''^tests/test_invariants\.py$''',
+  '''^\.gitleaks\.toml$''',
+]
