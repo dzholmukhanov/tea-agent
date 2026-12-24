@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tea-agent-pdf-parser"
+version = "0.1.0"
+description = "Stateless, offline PDF text and metadata extractor sandbox for tea-agent."
+requires-python = ">=3.12"
+dependencies = [
+    "pypdf>=5.0,<6.0",
+]
+
+[project.scripts]
+pdf-parser = "pdf_parser.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

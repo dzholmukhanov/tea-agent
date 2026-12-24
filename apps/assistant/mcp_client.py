@@ -35,6 +35,10 @@ MCP_ENV_VARS: dict[str, str] = {
     "media": "MCP_MEDIA_URL",
 }
 
+OPTIONAL_MCP_ENV_VARS: dict[str, str] = {
+    "cart": "MCP_CART_URL",
+}
+
 
 class MCPError(RuntimeError):
     """Base error raised for failed MCP HTTP calls."""
@@ -277,6 +281,15 @@ class MCPToolRegistry:
                 transport=transport,
                 timeout=timeout,
             )
+        for server_name, env_key in OPTIONAL_MCP_ENV_VARS.items():
+            opt_url = source.get(env_key, "").strip()
+            if opt_url:
+                clients[server_name] = MCPClient(
+                    opt_url,
+                    server_name=server_name,
+                    transport=transport,
+                    timeout=timeout,
+                )
         return cls(clients=clients)
 
     @property

@@ -20,10 +20,10 @@ Development is organized into gated waves. Each wave is reviewed, verified again
   - [x] `apps/mcp-servers/weather/` (Open-Meteo default + pluggable provider interface)
   - [x] `apps/mcp-servers/media-bridge/` (scoped Seerr REST client over `media_bridge`)
 
-## Wave 2 — Untrusted Sandboxes & Integration
-- [ ] `apps/sandboxes/pdf-parser/` (`network_mode: none`, untrusted text delimiter contract)
-- [ ] `apps/sandboxes/cart-worker/` (`--profile cart-worker`, pluggable store recipe interface, pre-checkout stop)
-- [ ] End-to-end integration tests for auth isolation, group-chat tool stripping, HITL gates, and `media_bridge` scoping
+## Wave 2 — Untrusted Sandboxes & Integration *(complete)*
+- [x] `apps/sandboxes/pdf-parser/` (`network_mode: none`, untrusted text delimiter contract)
+- [x] `apps/sandboxes/cart-worker/` (`--profile cart-worker`, pluggable store recipe interface, pre-checkout stop)
+- [x] End-to-end integration tests for auth isolation, group-chat tool stripping, HITL gates, and `media_bridge` scoping
 
 ## Wave 3 — Onboarding, Examples & CI/CD
 - [ ] `examples/starter-household/` generic starter pack (users, schedules, sample skills)
