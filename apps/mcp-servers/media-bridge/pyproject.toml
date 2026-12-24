@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tea-agent-mcp-media"
+version = "0.1.0"
+description = "Scoped Seerr REST API MCP server for tea-agent."
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+mcp-media = "mcp_media.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

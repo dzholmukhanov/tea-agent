@@ -2,7 +2,7 @@
 
 Development is organized into gated waves. Each wave is reviewed, verified against [AGENTS.md](AGENTS.md), and squash-merged into `main` as clean logical commits.
 
-## Wave 0 — Foundation, Contracts & Guardrails *(in progress)*
+## Wave 0 — Foundation, Contracts & Guardrails *(complete)*
 - [x] Public repository setup and `.gitignore` hygiene
 - [x] `AGENTS.md` hard security and architecture invariants
 - [x] `.gitleaks.toml` and `.pre-commit-config.yaml` secret protection
@@ -11,14 +11,14 @@ Development is organized into gated waves. Each wave is reviewed, verified again
 - [x] Shared interface contracts (`docs/contracts/mcp-tools.md`, `config/*.example.yaml`)
 - [x] Automated invariant test suite (`tests/test_invariants.py`)
 
-## Wave 1 — Core Stacks & Trusted MCP Servers
-- [ ] **Media Stack (`--profile media`):** `stacks/media/compose.yml`, `compose.intel-quicksync.yml`, and `stacks/media/recyclarr/` 4K Wi-Fi profile
-- [ ] **Core Assistant (`--profile assistant`):** `apps/assistant/` (Telegram gateway, `users.yaml` auth router, LangGraph orchestrator, `schedules.yaml` APScheduler, HITL approval flow)
-- [ ] **Trusted MCP Servers:**
-  - [ ] `apps/mcp-servers/gmail/` (per-user OAuth isolation, no `gmail.send`)
-  - [ ] `apps/mcp-servers/calendar/` (shared calendar)
-  - [ ] `apps/mcp-servers/weather/` (Open-Meteo default + pluggable provider interface)
-  - [ ] `apps/mcp-servers/media-bridge/` (scoped Seerr REST client over `media_bridge`)
+## Wave 1 — Core Stacks & Trusted MCP Servers *(complete)*
+- [x] **Media Stack (`--profile media`):** `stacks/media/compose.yml`, `compose.intel-quicksync.yml`, and `stacks/media/recyclarr/` 4K Wi-Fi profile
+- [x] **Core Assistant (`--profile assistant`):** `apps/assistant/` (Telegram gateway, `users.yaml` auth router, LangGraph orchestrator, `schedules.yaml` APScheduler, HITL approval flow)
+- [x] **Trusted MCP Servers:**
+  - [x] `apps/mcp-servers/gmail/` (per-user OAuth isolation, no `gmail.send`)
+  - [x] `apps/mcp-servers/calendar/` (shared calendar)
+  - [x] `apps/mcp-servers/weather/` (Open-Meteo default + pluggable provider interface)
+  - [x] `apps/mcp-servers/media-bridge/` (scoped Seerr REST client over `media_bridge`)
 
 ## Wave 2 — Untrusted Sandboxes & Integration
 - [ ] `apps/sandboxes/pdf-parser/` (`network_mode: none`, untrusted text delimiter contract)

@@ -1,9 +1,9 @@
 # tea-agent root Docker Compose entry point
 #
 # Profiles:
-#   --profile assistant    Core Telegram assistant, DB, trusted MCP servers, pdf-parser
+#   --profile assistant    Core Telegram assistant and trusted MCP servers
 #   --profile media        4K media acquisition & streaming stack (stacks/media/compose.yml)
-#   --profile cart-worker  Opt-in browser automation sandbox for online shopping carts
+#   --profile cart-worker  Opt-in browser automation sandbox for online shopping carts (Wave 2)
 #
 # Hard invariants (verified by tests/test_invariants.py):
 #   - Never mount /var/run/docker.sock
@@ -11,11 +11,15 @@
 #     and security_opt: [no-new-privileges:true]
 #   - assistant_internal and media_bridge MUST remain internal: true
 #   - media_bridge connects ONLY mcp-media <-> seerr
+#   - Personal OAuth tokens live exclusively inside mcp-gmail / mcp-calendar containers
 #   - pdf-parser MUST use network_mode: none
 #   - qbittorrent MUST use network_mode: service:gluetun
 #   - Untrusted containers (cart-worker, pdf-parser, qbittorrent) support UNTRUSTED_RUNTIME
 
 name: tea-agent
+
+include:
+  - path: stacks/media/compose.yml
 
 x-hardened-common: &hardened-common
   cap_drop:
@@ -38,13 +42,158 @@ x-untrusted-defaults: &untrusted-defaults
   user: "${ASSISTANT_UID:-10001}:${ASSISTANT_GID:-10001}"
 
 networks:
-  # Internal network for orchestrator, DB, and trusted MCP servers (no direct internet egress)
+  # Internal network for orchestrator and trusted MCP servers (no direct internet egress)
   assistant_internal:
     internal: true
+  # Outbound provider API egress for services that talk to Telegram/LLM/Google/Weather APIs
+  assistant_egress:
+    driver: bridge
   # Strictly scoped bridge connecting ONLY mcp-media to seerr
   media_bridge:
     internal: true
 
-# Wave 1 will wire stacks/media/compose.yml and populate services below under
-# profiles: [assistant], [media], and [cart-worker].
-services: {}
+volumes:
+  assistant_state: {}
+
+services:
+  assistant:
+    <<: *assistant-defaults
+    profiles:
+      - assistant
+    build:
+      context: ./apps/assistant
+      dockerfile: Dockerfile
+      args:
+        ASSISTANT_UID: "${ASSISTANT_UID:-10001}"
+        ASSISTANT_GID: "${ASSISTANT_GID:-10001}"
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+    environment:
+      TZ: "${TZ:-UTC}"
+      LANGSMITH_TRACING: "${LANGSMITH_TRACING:-false}"
+      LANGSMITH_GATEWAY: "${LANGSMITH_GATEWAY:-}"
+      LLM_PROVIDER: "${LLM_PROVIDER:-anthropic}"
+      LLM_MODEL: "${LLM_MODEL:-}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      GOOGLE_API_KEY: "${GOOGLE_API_KEY:-}"
+      OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}"
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      USERS_CONFIG_PATH: "${USERS_CONFIG_PATH:-/config/users.yaml}"
+      SCHEDULES_CONFIG_PATH: "${SCHEDULES_CONFIG_PATH:-/config/schedules.yaml}"
+      SKILLS_DIR: "/data/skills"
+      HITL_DB_PATH: "/app/state/hitl.db"
+      MCP_GMAIL_URL: "http://mcp-gmail:8001"
+      MCP_CALENDAR_URL: "http://mcp-calendar:8002"
+      MCP_WEATHER_URL: "http://mcp-weather:8003"
+      MCP_MEDIA_URL: "http://mcp-media:8004"
+    volumes:
+      # Mount only the non-secret routing/schedule YAMLs so assistant never sees config/tokens/
+      - ./config/users.yaml:/config/users.yaml:ro
+      - ./config/schedules.yaml:/config/schedules.yaml:ro
+      - ${DATA_DIR:-/data}/skills:/data/skills:ro
+      - assistant_state:/app/state
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - assistant_internal
+      - assistant_egress
+    depends_on:
+      - mcp-gmail
+      - mcp-calendar
+      - mcp-weather
+      - mcp-media
+
+  mcp-gmail:
+    <<: *assistant-defaults
+    profiles:
+      - assistant
+    build:
+      context: ./apps/mcp-servers/gmail
+      args:
+        ASSISTANT_UID: "${ASSISTANT_UID:-10001}"
+        ASSISTANT_GID: "${ASSISTANT_GID:-10001}"
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+    environment:
+      TZ: "${TZ:-UTC}"
+      LANGSMITH_TRACING: "${LANGSMITH_TRACING:-false}"
+      LANGSMITH_GATEWAY: "${LANGSMITH_GATEWAY:-}"
+      MCP_HOST: "0.0.0.0"
+      MCP_PORT: "8001"
+      TOKENS_DIR: "/run/tokens"
+    volumes:
+      - ./config/tokens/gmail:/run/tokens:ro
+    networks:
+      - assistant_internal
+      - assistant_egress
+
+  mcp-calendar:
+    <<: *assistant-defaults
+    profiles:
+      - assistant
+    build:
+      context: ./apps/mcp-servers/calendar
+      args:
+        ASSISTANT_UID: "${ASSISTANT_UID:-10001}"
+        ASSISTANT_GID: "${ASSISTANT_GID:-10001}"
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+    environment:
+      TZ: "${TZ:-UTC}"
+      LANGSMITH_TRACING: "${LANGSMITH_TRACING:-false}"
+      LANGSMITH_GATEWAY: "${LANGSMITH_GATEWAY:-}"
+      MCP_HOST: "0.0.0.0"
+      MCP_PORT: "8002"
+      TOKENS_DIR: "/run/tokens"
+      CALENDAR_TOKEN_PATH: "/run/tokens/calendar.json"
+      CALENDAR_ID: "${CALENDAR_ID:-primary}"
+    volumes:
+      - ./config/tokens/calendar:/run/tokens:ro
+    networks:
+      - assistant_internal
+      - assistant_egress
+
+  mcp-weather:
+    <<: *assistant-defaults
+    profiles:
+      - assistant
+    build:
+      context: ./apps/mcp-servers/weather
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+    environment:
+      TZ: "${TZ:-UTC}"
+      LANGSMITH_TRACING: "${LANGSMITH_TRACING:-false}"
+      LANGSMITH_GATEWAY: "${LANGSMITH_GATEWAY:-}"
+      HOST: "0.0.0.0"
+      PORT: "8003"
+      WEATHER_PROVIDER: "${WEATHER_PROVIDER:-open-meteo}"
+    networks:
+      - assistant_internal
+      - assistant_egress
+
+  mcp-media:
+    <<: *assistant-defaults
+    profiles:
+      - assistant
+    build:
+      context: ./apps/mcp-servers/media-bridge
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+    environment:
+      TZ: "${TZ:-UTC}"
+      LANGSMITH_TRACING: "${LANGSMITH_TRACING:-false}"
+      LANGSMITH_GATEWAY: "${LANGSMITH_GATEWAY:-}"
+      HOST: "0.0.0.0"
+      PORT: "8004"
+      SEERR_URL: "${SEERR_URL:-http://seerr:5055}"
+      SEERR_API_KEY: "${SEERR_API_KEY:-}"
+    networks:
+      - assistant_internal
+      - media_bridge

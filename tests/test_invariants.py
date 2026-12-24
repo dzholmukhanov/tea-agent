@@ -195,7 +195,12 @@ class TestRepoInvariants(unittest.TestCase):
             if not path.is_file():
                 continue
             rel = path.relative_to(REPO_ROOT).as_posix()
-            if rel.startswith(".git/") or rel.startswith(".venv/") or rel in POLICY_ALLOWLIST:
+            if (
+                rel.startswith(".git/")
+                or rel.startswith(".venv/")
+                or rel.startswith(".worktrees/")
+                or rel in POLICY_ALLOWLIST
+            ):
                 continue
             if rel.endswith("tea_agent_specification.md"):
                 continue

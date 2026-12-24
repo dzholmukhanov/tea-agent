@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tea-agent-mcp-weather"
+version = "0.1.0"
+description = "Shared weather forecast MCP server for tea-agent with pluggable provider registry."
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+mcp-weather = "mcp_weather.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

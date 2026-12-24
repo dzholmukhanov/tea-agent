@@ -1,13 +1,168 @@
 # 4K Media & Streaming Stack (--profile media)
 #
-# Wave 1 implements:
-#   - jellyfin, seerr, radarr, recyclarr, prowlarr, bazarr, gluetun, qbittorrent
+# Services:
+#   jellyfin, seerr, radarr, recyclarr, prowlarr, bazarr, gluetun, qbittorrent
 #
-# Hard invariants:
-#   - All services run as MEDIA_UID:MEDIA_GID (distinct from ASSISTANT_UID)
-#   - cap_drop: [ALL] and security_opt: [no-new-privileges:true] on every service
-#   - qbittorrent runs exclusively with network_mode: service:gluetun and optional UNTRUSTED_RUNTIME
-#   - Only seerr attaches to media_bridge (internal: true)
-#   - Jellyfin mounts /data/media read-only
+# Hard invariants (enforced by tests/test_invariants.py and tests/test_media_stack.py):
+#   - Every service runs as non-root MEDIA_UID:MEDIA_GID (distinct from ASSISTANT_UID)
+#   - Every service sets cap_drop: [ALL] and security_opt: [no-new-privileges:true]
+#   - qbittorrent runs exclusively via network_mode: service:gluetun and UNTRUSTED_RUNTIME
+#   - Only seerr attaches to media_bridge (internal: true); all other services stay on media_internal
+#   - jellyfin mounts /data/media read-only; radarr/qbittorrent/bazarr share /data for atomic hardlinks
 
-services: {}
+x-media-hardened: &media-hardened
+  profiles:
+    - media
+  user: "${MEDIA_UID:-10002}:${MEDIA_GID:-10002}"
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+
+networks:
+  # Private network for internal media stack services (no assistant access)
+  media_internal:
+    driver: bridge
+  # Strictly scoped internal bridge connecting ONLY seerr <-> mcp-media
+  media_bridge:
+    internal: true
+
+services:
+  jellyfin:
+    <<: *media-hardened
+    image: jellyfin/jellyfin:10.10
+    container_name: tea-jellyfin
+    environment:
+      TZ: "${TZ:-UTC}"
+      JELLYFIN_DATA_DIR: /config
+      JELLYFIN_CACHE_DIR: /cache
+    ports:
+      - "8096:8096"
+    volumes:
+      - "${DATA_DIR:-/data}/config/jellyfin:/config"
+      - "${DATA_DIR:-/data}/cache/jellyfin:/cache"
+      - "${DATA_DIR:-/data}/media:/data/media:ro"
+    networks:
+      - media_internal
+
+  seerr:
+    <<: *media-hardened
+    image: ghcr.io/seerr-team/seerr:latest
+    container_name: tea-seerr
+    environment:
+      TZ: "${TZ:-UTC}"
+      LOG_LEVEL: info
+      PORT: "5055"
+    ports:
+      - "127.0.0.1:5055:5055"
+    volumes:
+      - "${DATA_DIR:-/data}/config/seerr:/app/config"
+    networks:
+      - media_internal
+      - media_bridge
+
+  radarr:
+    <<: *media-hardened
+    image: ghcr.io/home-operations/radarr:5
+    container_name: tea-radarr
+    environment:
+      TZ: "${TZ:-UTC}"
+    ports:
+      - "127.0.0.1:7878:7878"
+    volumes:
+      - "${DATA_DIR:-/data}/config/radarr:/config"
+      - "${DATA_DIR:-/data}:/data"
+    networks:
+      - media_internal
+
+  recyclarr:
+    <<: *media-hardened
+    image: ghcr.io/recyclarr/recyclarr:7
+    container_name: tea-recyclarr
+    depends_on:
+      - radarr
+    environment:
+      TZ: "${TZ:-UTC}"
+      RADARR_API_KEY: "${RADARR_API_KEY:-}"
+      CRON_SCHEDULE: "${RECYCLARR_CRON:-@daily}"
+    volumes:
+      - "${DATA_DIR:-/data}/config/recyclarr:/config"
+      - "./recyclarr/recyclarr.yml:/config/recyclarr.yml:ro"
+    networks:
+      - media_internal
+
+  prowlarr:
+    <<: *media-hardened
+    image: ghcr.io/home-operations/prowlarr:1
+    container_name: tea-prowlarr
+    environment:
+      TZ: "${TZ:-UTC}"
+    ports:
+      - "127.0.0.1:9696:9696"
+    volumes:
+      - "${DATA_DIR:-/data}/config/prowlarr:/config"
+    networks:
+      - media_internal
+
+  bazarr:
+    <<: *media-hardened
+    image: ghcr.io/home-operations/bazarr:1
+    container_name: tea-bazarr
+    environment:
+      TZ: "${TZ:-UTC}"
+      SUBTITLE_LANGUAGES: "${SUBTITLE_LANGUAGES:-en}"
+    ports:
+      - "127.0.0.1:6767:6767"
+    volumes:
+      - "${DATA_DIR:-/data}/config/bazarr:/config"
+      - "${DATA_DIR:-/data}:/data"
+    networks:
+      - media_internal
+
+  gluetun:
+    <<: *media-hardened
+    image: qmcgaw/gluetun:v3
+    container_name: tea-gluetun
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      TZ: "${TZ:-UTC}"
+      VPN_SERVICE_PROVIDER: "${VPN_SERVICE_PROVIDER:-}"
+      VPN_TYPE: "${VPN_TYPE:-wireguard}"
+      WIREGUARD_PRIVATE_KEY: "${WIREGUARD_PRIVATE_KEY:-}"
+      WIREGUARD_ADDRESSES: "${WIREGUARD_ADDRESSES:-}"
+      VPN_SERVER_COUNTRIES: "${VPN_SERVER_COUNTRIES:-}"
+      FIREWALL: "on"
+      DOT: "on"
+    ports:
+      # qBittorrent WebUI (exposed via Gluetun's shared network namespace on localhost)
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - "${DATA_DIR:-/data}/config/gluetun:/gluetun"
+    healthcheck:
+      test: ["/gluetun-entrypoint", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    networks:
+      - media_internal
+
+  qbittorrent:
+    <<: *media-hardened
+    image: ghcr.io/home-operations/qbittorrent:5
+    container_name: tea-qbittorrent
+    runtime: "${UNTRUSTED_RUNTIME:-runc}"
+    network_mode: service:gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+    environment:
+      TZ: "${TZ:-UTC}"
+      QBT_WEBUI_PORT: "8080"
+    volumes:
+      - "${DATA_DIR:-/data}/config/qbittorrent:/config"
+      - "${DATA_DIR:-/data}:/data"

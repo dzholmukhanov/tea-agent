@@ -1,0 +1,28 @@
+# Optional Intel Quick Sync (VA-API / QSV) hardware transcoding override for Jellyfin.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f compose.intel-quicksync.yml --profile media up -d
+#
+# Host setup notes:
+#   - Check the host render/video group IDs that own /dev/dri/renderD128:
+#       stat -c '%g' /dev/dri/renderD128
+#   - Set RENDER_GID and VIDEO_GID in your local .env if they differ from the defaults below.
+#   - All container hardening invariants (non-root user, cap_drop: [ALL],
+#     no-new-privileges:true) remain enforced without privileged mode.
+
+services:
+  jellyfin:
+    profiles:
+      - media
+    user: "${MEDIA_UID:-10002}:${MEDIA_GID:-10002}"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "${RENDER_GID:-109}"
+      - "${VIDEO_GID:-44}"
+    environment:
+      LIBVA_DRIVER_NAME: "${LIBVA_DRIVER_NAME:-iHD}"
