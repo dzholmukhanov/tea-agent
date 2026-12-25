@@ -35,7 +35,7 @@ jobs:
 
       - name: Install dev dependencies
         run: |
-          uv venv --python "${{ matrix.python-version }}"
+          uv venv --clear --python "${{ matrix.python-version }}"
           uv pip install pyyaml pydantic pytest ruff
           echo "${{ github.workspace }}/.venv/bin" >> "$GITHUB_PATH"
 

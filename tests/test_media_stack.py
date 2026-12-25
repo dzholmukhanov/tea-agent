@@ -117,6 +117,9 @@ class TestMediaComposeStack(unittest.TestCase):
         self.assertEqual(gluetun.get("cap_add"), ["NET_ADMIN"])
         self.assertIn("/dev/net/tun:/dev/net/tun", gluetun.get("devices", []))
         self.assertIn("healthcheck", gluetun)
+        hc_test = gluetun["healthcheck"].get("test")
+        self.assertIsInstance(hc_test, list)
+        self.assertIn(hc_test[0], {"CMD", "CMD-SHELL", "NONE"})
         self.assertIn("127.0.0.1:8080:8080", gluetun.get("ports", []))
 
         env = gluetun.get("environment", {})

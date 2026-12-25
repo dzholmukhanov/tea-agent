@@ -19,9 +19,12 @@ WORKDIR /app
 COPY --chown=${ASSISTANT_UID}:${ASSISTANT_GID} pyproject.toml ./
 COPY --chown=${ASSISTANT_UID}:${ASSISTANT_GID} src ./src
 
-RUN pip install --no-cache-dir . \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 ca-certificates \
+    && pip install --no-cache-dir . \
     && mkdir -p "${PLAYWRIGHT_BROWSERS_PATH}" /run/cart-worker/user_data_dir \
     && playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/* \
     && chown -R "${ASSISTANT_UID}:${ASSISTANT_GID}" /app "${PLAYWRIGHT_BROWSERS_PATH}" /run/cart-worker
 
 USER ${ASSISTANT_UID}:${ASSISTANT_GID}
