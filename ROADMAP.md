@@ -25,8 +25,8 @@ Development is organized into gated waves. Each wave is reviewed, verified again
 - [x] `apps/sandboxes/cart-worker/` (`--profile cart-worker`, pluggable store recipe interface, pre-checkout stop)
 - [x] End-to-end integration tests for auth isolation, group-chat tool stripping, HITL gates, and `media_bridge` scoping
 
-## Wave 3 — Onboarding, Examples & CI/CD
-- [ ] `examples/starter-household/` generic starter pack (users, schedules, sample skills)
-- [ ] `scripts/setup.py` (`make init` interactive onboarding & OAuth helper)
-- [ ] `.github/workflows/` CI (invariant tests, unit tests, lint, `gitleaks`, multi-arch `amd64`/`arm64` GHCR image builds)
-- [ ] `LICENSE` and `THIRD_PARTY_LICENSES.md`
+## Wave 3 — Onboarding, Examples & CI/CD *(complete)*
+- [x] `examples/starter-household/` generic starter pack (users, schedules, sample skills)
+- [x] `scripts/setup.py` (`make init` interactive onboarding & OAuth helper)
+- [x] `.github/workflows/` CI (invariant tests, unit tests, lint, `gitleaks`, multi-arch `amd64`/`arm64` GHCR image builds)
+- [x] `LICENSE` and `THIRD_PARTY_LICENSES.md`

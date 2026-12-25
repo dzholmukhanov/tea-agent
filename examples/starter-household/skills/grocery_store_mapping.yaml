@@ -1,0 +1,49 @@
+# Generic household grocery store routing and meal-plan shopping rules.
+# Copy into ${DATA_DIR}/skills/ and adapt store slugs to your enabled recipes.
+
+version: 1
+
+stores:
+  example-grocer:
+    label: "Example Grocer (Weekly Pantry & Essentials)"
+    role: primary_weekly
+    categories:
+      - dairy
+      - pantry_staples
+      - frozen
+      - grains_and_pasta
+      - household_supplies
+    cart_worker_recipe: example-grocer
+
+  local-market:
+    label: "Local Market (Fresh Produce & Bakery)"
+    role: fresh_produce
+    categories:
+      - fresh_fruit
+      - fresh_vegetables
+      - herbs
+      - bakery
+    cart_worker_recipe: null
+
+  neighborhood-pharmacy:
+    label: "Neighborhood Pharmacy (Personal Care & First Aid)"
+    role: pharmacy
+    categories:
+      - toiletries
+      - first_aid
+      - baby_and_health
+    cart_worker_recipe: null
+
+shopping_rules:
+  combine_duplicate_ingredients: true
+  prefer_seasonal_produce: true
+  default_quantity_buffer:
+    staples: "round up to standard package size"
+    perishables: "exact recipe quantity only"
+  substitutions:
+    allow_store_brand_for_staples: true
+    require_confirmation_for_allergen_swaps: true
+  cart_safety:
+    require_human_approval_before_cart_run: true
+    stop_before_checkout: true
+    allow_payment_handling: false

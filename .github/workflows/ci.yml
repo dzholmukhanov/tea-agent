@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-lint:
+    name: Test & Lint (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version:
+          - "3.12"
+          - "3.13"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python ${{ matrix.python-version }}
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dev dependencies
+        run: |
+          uv venv --python "${{ matrix.python-version }}"
+          uv pip install pyyaml pydantic pytest ruff
+          echo "${{ github.workspace }}/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Run Hard Invariants gate
+        run: pytest tests/test_invariants.py -v
+
+      - name: Run full test suite
+        run: pytest -v
+
+      - name: Run Ruff lint check
+        run: ruff check .
+
+      - name: Run Ruff format check
+        run: ruff format --check .
+
+  security-gitleaks:
+    name: Secret Scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks secret and invariant scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+  compose-validate:
+    name: Validate Docker Compose Configs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare temporary config stubs for validation
+        run: |
+          cp .env.example .env
+          mkdir -p config/tokens/gmail config/tokens/calendar
+          touch config/users.yaml config/schedules.yaml
+
+      - name: Validate root Compose profiles (assistant, media, cart-worker)
+        run: docker compose --profile assistant --profile media --profile cart-worker config --quiet
+
+      - name: Validate Intel Quick Sync Compose override (media)
+        run: docker compose -f docker-compose.yml -f compose.intel-quicksync.yml --profile media config --quiet
