@@ -6,6 +6,7 @@ Docker Compose files, repository configuration templates, and tracked files.
 
 from __future__ import annotations
 
+import copy
 import shutil
 import subprocess
 import unittest
@@ -135,11 +136,16 @@ def validate_compose_document(doc: dict[str, Any], *, is_root: bool = False) -> 
                         )
 
         # 3. Hardening: cap_drop: [ALL], no-new-privileges:true, non-root user
-        cap_drop = {c.upper() for c in _normalize_list(svc.get("cap_drop"))}
+        raw_cap_drop = _normalize_list(svc.get("cap_drop"))
+        if len(raw_cap_drop) != len(set(raw_cap_drop)):
+            violations.append(f"Service '{svc_name}' MUST NOT have duplicate cap_drop entries")
+        cap_drop = {c.upper() for c in raw_cap_drop}
         if "ALL" not in cap_drop:
             violations.append(f"Service '{svc_name}' MUST include cap_drop: [ALL]")
 
         sec_opts = _normalize_list(svc.get("security_opt"))
+        if len(sec_opts) != len(set(sec_opts)):
+            violations.append(f"Service '{svc_name}' MUST NOT have duplicate security_opt entries")
         if "no-new-privileges:true" not in sec_opts:
             violations.append(
                 f"Service '{svc_name}' MUST include security_opt: [no-new-privileges:true]"
@@ -175,6 +181,31 @@ def validate_compose_document(doc: dict[str, Any], *, is_root: bool = False) -> 
     return violations
 
 
+def _is_override_compose_file(path: Path, root: Path = REPO_ROOT) -> bool:
+    rel = path.resolve().relative_to(root.resolve()).as_posix()
+    return "/" not in rel and rel.startswith("compose.")
+
+
+def _merge_compose_override(
+    base_services: dict[str, dict[str, Any]],
+    override_doc: dict[str, Any],
+) -> dict[str, Any]:
+    """Merge an override compose file onto base services using Compose list-concatenation rules."""
+    merged_services: dict[str, Any] = {}
+    for svc_name, override_svc in (override_doc.get("services") or {}).items():
+        merged = copy.deepcopy(base_services.get(svc_name, {}))
+        if isinstance(override_svc, dict):
+            for key, value in override_svc.items():
+                if isinstance(value, list) and isinstance(merged.get(key), list):
+                    merged[key] = [*merged[key], *value]
+                elif isinstance(value, dict) and isinstance(merged.get(key), dict):
+                    merged[key] = {**merged[key], **value}
+                else:
+                    merged[key] = copy.deepcopy(value)
+        merged_services[svc_name] = merged
+    return {"services": merged_services}
+
+
 class TestRepoInvariants(unittest.TestCase):
     """Live checks against all files currently in the repository."""
 
@@ -182,13 +213,32 @@ class TestRepoInvariants(unittest.TestCase):
         compose_files = find_compose_files()
         self.assertTrue(compose_files, "Expected at least root docker-compose.yml")
 
-        for path in compose_files:
+        base_files = [p for p in compose_files if not _is_override_compose_file(p)]
+        override_files = [p for p in compose_files if _is_override_compose_file(p)]
+
+        base_services: dict[str, dict[str, Any]] = {}
+        for path in base_files:
             with self.subTest(compose_file=str(path.relative_to(REPO_ROOT))):
                 doc = yaml.safe_load(path.read_text(encoding="utf-8"))
                 self.assertIsInstance(doc, dict, f"{path} did not parse as a YAML mapping")
                 is_root = path.resolve() == (REPO_ROOT / "docker-compose.yml").resolve()
                 violations = validate_compose_document(doc, is_root=is_root)
                 self.assertEqual(violations, [], f"Invariant violations in {path}: {violations}")
+                for svc_name, svc_cfg in (doc.get("services") or {}).items():
+                    if isinstance(svc_cfg, dict):
+                        base_services[svc_name] = svc_cfg
+
+        for path in override_files:
+            with self.subTest(compose_override=str(path.relative_to(REPO_ROOT))):
+                doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+                self.assertIsInstance(doc, dict, f"{path} did not parse as a YAML mapping")
+                merged = _merge_compose_override(base_services, doc)
+                violations = validate_compose_document(merged, is_root=False)
+                self.assertEqual(
+                    violations,
+                    [],
+                    f"Invariant violations after merging override {path}: {violations}",
+                )
 
     def test_no_forbidden_gmail_send_or_docker_sock_in_code(self) -> None:
         for path in sorted(REPO_ROOT.rglob("*")):

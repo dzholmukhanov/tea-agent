@@ -185,32 +185,39 @@ class TestIntelQuickSyncOverride(unittest.TestCase):
         self.doc = _load_yaml(QUICKSYNC_COMPOSE_PATH)
         self.services: dict[str, dict[str, Any]] = self.doc["services"]
 
-    def test_passes_repo_invariant_validator(self) -> None:
-        self.assertEqual(validate_compose_document(self.doc, is_root=False), [])
-
-    def test_overrides_only_jellyfin_with_dri_and_hardening(self) -> None:
-        self.assertEqual(set(self.services.keys()), {"jellyfin"})
-        jellyfin = self.services["jellyfin"]
-        self.assertIn("/dev/dri:/dev/dri", jellyfin.get("devices", []))
-        self.assertEqual(jellyfin.get("user"), "${MEDIA_UID:-10002}:${MEDIA_GID:-10002}")
-        self.assertIn("ALL", jellyfin.get("cap_drop", []))
-        self.assertIn("no-new-privileges:true", jellyfin.get("security_opt", []))
-        self.assertIsNot(jellyfin.get("privileged"), True)
-        self.assertTrue(jellyfin.get("group_add"), "Expected render/video group_add entries")
-
-    def test_merged_jellyfin_service_remains_compliant(self) -> None:
+    def _merge_with_base_jellyfin(self) -> dict[str, Any]:
         base_doc = _load_yaml(MEDIA_COMPOSE_PATH)
         merged_jellyfin = copy.deepcopy(base_doc["services"]["jellyfin"])
         override = self.services["jellyfin"]
         for key, value in override.items():
-            if key == "environment" and isinstance(value, dict):
-                merged_jellyfin.setdefault("environment", {}).update(value)
+            if isinstance(value, list) and isinstance(merged_jellyfin.get(key), list):
+                merged_jellyfin[key] = [*merged_jellyfin[key], *value]
+            elif isinstance(value, dict) and isinstance(merged_jellyfin.get(key), dict):
+                merged_jellyfin[key] = {**merged_jellyfin[key], **value}
             else:
-                merged_jellyfin[key] = value
-        merged_doc = {
+                merged_jellyfin[key] = copy.deepcopy(value)
+        return {
             "networks": base_doc["networks"],
             "services": {"jellyfin": merged_jellyfin},
         }
+
+    def test_overrides_only_jellyfin_with_dri_without_duplicating_lists(self) -> None:
+        self.assertEqual(set(self.services.keys()), {"jellyfin"})
+        jellyfin = self.services["jellyfin"]
+        self.assertIn("/dev/dri:/dev/dri", jellyfin.get("devices", []))
+        self.assertIsNot(jellyfin.get("privileged"), True)
+        self.assertTrue(jellyfin.get("group_add"), "Expected render/video group_add entries")
+        # List fields inherited from stacks/media/compose.yml must not be duplicated
+        self.assertNotIn("security_opt", jellyfin)
+        self.assertNotIn("cap_drop", jellyfin)
+        self.assertNotIn("profiles", jellyfin)
+
+    def test_merged_jellyfin_service_remains_compliant(self) -> None:
+        merged_doc = self._merge_with_base_jellyfin()
+        jellyfin = merged_doc["services"]["jellyfin"]
+        self.assertEqual(jellyfin.get("user"), "${MEDIA_UID:-10002}:${MEDIA_GID:-10002}")
+        self.assertEqual(jellyfin.get("cap_drop"), ["ALL"])
+        self.assertEqual(jellyfin.get("security_opt"), ["no-new-privileges:true"])
         self.assertEqual(validate_compose_document(merged_doc, is_root=False), [])
 
 

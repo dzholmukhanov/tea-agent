@@ -7,18 +7,11 @@
 #   - Check the host render/video group IDs that own /dev/dri/renderD128:
 #       stat -c '%g' /dev/dri/renderD128
 #   - Set RENDER_GID and VIDEO_GID in your local .env if they differ from the defaults below.
-#   - All container hardening invariants (non-root user, cap_drop: [ALL],
-#     no-new-privileges:true) remain enforced without privileged mode.
+#   - Container hardening (non-root MEDIA_UID, cap_drop: [ALL], no-new-privileges:true)
+#     is inherited from stacks/media/compose.yml without duplicating list entries.
 
 services:
   jellyfin:
-    profiles:
-      - media
-    user: "${MEDIA_UID:-10002}:${MEDIA_GID:-10002}"
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
     devices:
       - /dev/dri:/dev/dri
     group_add:
