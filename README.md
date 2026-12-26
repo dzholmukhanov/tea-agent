@@ -87,6 +87,8 @@ Every container and configuration change is guarded by `tests/test_invariants.py
 
 ## Quickstart
 
+For full bare-metal host preparation (OS/LVM partitioning, Docker Engine, `/data` UID ownership, Intel Quick Sync, optional gVisor, Media Stack SSH-tunnel wiring, and Google OAuth), see the **[Host Deployment Guide](docs/deployment.md)**.
+
 1. **Initialize local configuration** (creates `.env` with `0600` permissions, `config/users.yaml`, `config/schedules.yaml`, and `0700` token directories):
 
    ```bash
@@ -104,15 +106,7 @@ Every container and configuration change is guarded by `tests/test_invariants.py
    make down           # Stop all profiles
    ```
 
-### Optional Hardware Transcoding (Intel Quick Sync)
-
-To enable VA-API / Quick Sync hardware transcoding for Jellyfin without relaxing container hardening, layer `compose.intel-quicksync.yml`:
-
-```bash
-docker compose -f docker-compose.yml -f compose.intel-quicksync.yml --profile media up -d
-```
-
-Set `RENDER_GID` and `VIDEO_GID` in `.env` if your host's `/dev/dri/renderD128` group IDs differ from the defaults (`109` and `44`).
+   For optional Intel Quick Sync hardware transcoding on Jellyfin, layer `compose.intel-quicksync.yml` (`docker compose -f docker-compose.yml -f compose.intel-quicksync.yml --profile media up -d` — see [docs/deployment.md](docs/deployment.md#2-base-hardening-docker-engine--hardware-transcoding-gids)).
 
 ## Verification
 
@@ -125,6 +119,7 @@ make security-check    # Gitleaks secret & policy scan (.gitleaks.toml)
 
 ## Documentation & Licensing
 
+- [docs/deployment.md](docs/deployment.md) — End-to-end bare-metal host setup, `/data` provisioning, Media stack wiring, and smoke tests
 - [AGENTS.md](AGENTS.md) — Hard security & architecture invariants and contributor workflow rules
 - [ROADMAP.md](ROADMAP.md) — Milestone waves and implementation status
 - [docs/contracts/mcp-tools.md](docs/contracts/mcp-tools.md) — Frozen MCP tool and sandbox interface contracts

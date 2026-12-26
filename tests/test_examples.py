@@ -148,11 +148,16 @@ def test_readme_links_and_roadmap_wave3_complete() -> None:
         "make security-check",
         "AGENTS.md",
         "ROADMAP.md",
+        "docs/deployment.md",
         "docs/contracts/mcp-tools.md",
         "LICENSE",
         "THIRD_PARTY_LICENSES.md",
     ):
         assert required_ref in readme_text, f"README.md missing reference to {required_ref}"
+
+    deployment_doc = REPO_ROOT / "docs" / "deployment.md"
+    assert deployment_doc.is_file()
+    assert "scripts/setup.py" in deployment_doc.read_text(encoding="utf-8")
 
     roadmap_text = (REPO_ROOT / "ROADMAP.md").read_text(encoding="utf-8")
     assert "## Wave 3 — Onboarding, Examples & CI/CD *(complete)*" in roadmap_text

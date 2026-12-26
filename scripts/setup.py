@@ -51,6 +51,7 @@ ALLOWED_CALENDAR_SCOPES: frozenset[str] = frozenset(
 GOOGLE_OAUTH_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 DEFAULT_OAUTH_REDIRECT_URI = "http://127.0.0.1:8085/callback"
 PLACEHOLDER_CLIENT_ID = "YOUR_GOOGLE_OAUTH_CLIENT_ID.apps.googleusercontent.com"
+DEPLOYMENT_GUIDE_PATH = "docs/deployment.md"
 
 SUPPORTED_LLM_PROVIDERS: tuple[str, ...] = ("anthropic", "openai", "google", "ollama")
 SUPPORTED_UNTRUSTED_RUNTIMES: tuple[str, ...] = ("runc", "runsc")
@@ -1304,7 +1305,7 @@ def run_setup(
     output_fn("  1. Fill API keys / TELEGRAM_BOT_TOKEN in .env")
     output_fn("  2. Run: python3 scripts/setup.py --oauth-helper")
     output_fn("  3. Run: python3 scripts/setup.py --check")
-    output_fn("  4. Start assistant: make up-assistant")
+    output_fn(f"  4. Follow {DEPLOYMENT_GUIDE_PATH} to start and wire the media/assistant stacks")
     return 0
 
 

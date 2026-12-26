@@ -4,11 +4,7 @@ PYTHON ?= python3
 COMPOSE ?= docker compose
 
 init:
-	@if [ -f scripts/setup.py ]; then \
-		$(PYTHON) scripts/setup.py; \
-	else \
-		echo "scripts/setup.py not implemented yet (scheduled for Wave 3). Copy .env.example to .env manually for now."; \
-	fi
+	$(PYTHON) scripts/setup.py $(INIT_ARGS)
 
 up-assistant:
 	$(COMPOSE) --profile assistant up -d
