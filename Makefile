@@ -1,4 +1,4 @@
-.PHONY: init up up-assistant up-media up-all down test test-invariants lint security-check
+.PHONY: init oauth check up up-assistant up-media up-media-quicksync up-all down test test-invariants lint security-check
 
 PYTHON ?= python3
 COMPOSE ?= docker compose
@@ -6,11 +6,20 @@ COMPOSE ?= docker compose
 init:
 	$(PYTHON) scripts/setup.py $(INIT_ARGS)
 
+oauth:
+	$(PYTHON) scripts/setup.py --oauth-helper $(OAUTH_ARGS)
+
+check:
+	$(PYTHON) scripts/setup.py --check
+
 up-assistant:
 	$(COMPOSE) --profile assistant up -d
 
 up-media:
 	$(COMPOSE) --profile media up -d
+
+up-media-quicksync:
+	$(COMPOSE) -f docker-compose.yml -f compose.intel-quicksync.yml --profile media up -d
 
 up: up-assistant
 

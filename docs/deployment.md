@@ -1,6 +1,6 @@
 # Bare-Metal Host Deployment Guide
 
-End-to-end guide to provisioning a dedicated Linux server (mini PC or home server) and deploying **tea-agent** with hardened Docker Compose profiles.
+This is the **primary setup reference** for deploying **tea-agent** on a dedicated Linux server—follow Steps 1–7 in order. The `make` targets below are thin shortcuts wrapping `scripts/setup.py` and `docker compose`.
 
 ---
 
@@ -27,7 +27,7 @@ SSH into the host (`ssh <user>@<host-ip>`) and install base packages, firewall r
 df -h / /data
 
 sudo apt update && sudo apt upgrade -y
-sudo apt install -y ca-certificates curl git make ufw python3-yaml
+sudo apt install -y ca-certificates curl git gnupg make ufw python3-yaml
 
 # Allow only SSH and Jellyfin on the LAN by default
 sudo ufw default deny incoming
@@ -45,13 +45,9 @@ Log out and SSH back in so the `docker` group takes effect, then verify Docker a
 
 ```bash
 docker --version && docker compose version
-stat -c 'RENDER_GID=%g' /dev/dri/renderD128
-stat -c 'VIDEO_GID=%g' /dev/dri/card0
+ls -la /dev/dri/
+getent group render video   # Use the numeric GIDs for RENDER_GID and VIDEO_GID in .env
 ```
-
-### Optional: gVisor (`runsc`) Sandbox Runtime
-
-To run untrusted containers (`qbittorrent`, `pdf-parser`, `cart-worker`) under gVisor, install `runsc` from the official gVisor apt repository, run `sudo runsc install && sudo systemctl reload docker`, and set `UNTRUSTED_RUNTIME=runsc` in `.env`.
 
 ---
 
@@ -77,9 +73,13 @@ sudo chown -R 10002:10002 /data/torrents /data/media /data/cache /data/config
 git clone https://github.com/dzholmukhanov/tea-agent.git
 cd tea-agent
 
-# Generates .env (0600), config/users.yaml, config/schedules.yaml,
-# config/tokens/{gmail,calendar} (0700), and copies starter skills to /data/skills
-python3 scripts/setup.py --copy-starter-skills
+# Generates .env (0600), config/users.yaml, config/schedules.yaml, and
+# config/tokens/{gmail,calendar} (0700)
+make init
+
+# Copy generic starter Living Skills into /data/skills and preserve UID 10001 ownership
+sudo cp -n examples/starter-household/skills/* /data/skills/
+sudo chown -R 10001:10001 /data/skills
 ```
 
 Edit the generated gitignored local files:
@@ -95,18 +95,32 @@ Edit the generated gitignored local files:
 Generate Google OAuth consent URLs (drafts-only Gmail scopes + shared Calendar) and run the read-only pre-flight audit:
 
 ```bash
-python3 scripts/setup.py --oauth-helper
-python3 scripts/setup.py --check
+make oauth
+make check
+```
+
+### Optional: Enable gVisor (`runsc`) Sandbox Runtime
+
+To run untrusted containers (`qbittorrent`, `pdf-parser`, `cart-worker`) under gVisor instead of standard `runc`, install `runsc`, register it with Docker, and switch `UNTRUSTED_RUNTIME` in `.env` (or skip this section to stay on `runc`):
+
+```bash
+curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" \
+  | sudo tee /etc/apt/sources.list.d/gvisor.list > /dev/null
+sudo apt update && sudo apt install -y runsc
+sudo runsc install && sudo systemctl restart docker
+docker run --runtime=runsc --rm hello-world
+sed -i 's/^UNTRUSTED_RUNTIME=.*/UNTRUSTED_RUNTIME=runsc/' .env
 ```
 
 ---
 
 ## 5. Start & Wire the Media Stack (`--profile media`)
 
-Start the Media stack (omit `-f compose.intel-quicksync.yml` if your host does not have an Intel iGPU):
+Start the Media stack (use `make up-media` instead if your host does not have an Intel iGPU):
 
 ```bash
-docker compose -f docker-compose.yml -f compose.intel-quicksync.yml --profile media up -d
+make up-media-quicksync
 ```
 
 1. **Verify the WireGuard VPN kill-switch** before downloading anything:

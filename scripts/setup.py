@@ -1063,15 +1063,21 @@ def _prompt_text(
     *,
     input_fn: Callable[[str], str],
     output_fn: Callable[[str], None],
+    hint: str | None = None,
     validator: Callable[[str], str | None] | None = None,
 ) -> str:
+    if hint:
+        for line in hint.splitlines():
+            output_fn(f"  {line}")
     while True:
         raw = input_fn(f"{label} [{default}]: ").strip()
         value = raw if raw else default
         if validator is None:
+            output_fn("")
             return value
         err = validator(value)
         if err is None:
+            output_fn("")
             return value
         output_fn(f"  Invalid input: {err}")
 
@@ -1082,8 +1088,12 @@ def _prompt_int(
     *,
     input_fn: Callable[[str], str],
     output_fn: Callable[[str], None],
+    hint: str | None = None,
     validator: Callable[[int], str | None] | None = None,
 ) -> int:
+    if hint:
+        for line in hint.splitlines():
+            output_fn(f"  {line}")
     while True:
         raw = input_fn(f"{label} [{default}]: ").strip()
         if not raw:
@@ -1095,9 +1105,11 @@ def _prompt_int(
                 output_fn(f"  Invalid input: expected an integer (got {raw!r}).")
                 continue
         if validator is None:
+            output_fn("")
             return value
         err = validator(value)
         if err is None:
+            output_fn("")
             return value
         output_fn(f"  Invalid input: {err}")
 
@@ -1110,26 +1122,40 @@ def prompt_interactive_config(
 ) -> SetupConfig:
     """Collect onboarding choices interactively with invariant validation."""
     output_fn("=== tea-agent Interactive Setup ===")
-    output_fn("Press Enter to accept the default value in brackets.\n")
+    output_fn("Press Enter to accept the default value in [brackets].")
+    output_fn("All generated configs stay local and gitignored.\n")
 
+    output_fn("--- 1. Host & Container Isolation ---")
     tz = _prompt_text(
         "Timezone (TZ)",
         defaults.tz,
+        hint=(
+            "IANA timezone for schedules, calendar events, and logs "
+            "(e.g. America/New_York, Europe/Berlin)."
+        ),
         input_fn=input_fn,
         output_fn=output_fn,
         validator=lambda v: None if v.strip() else "timezone cannot be empty",
     )
     assistant_uid = _prompt_int(
-        "Assistant UID (non-root)",
+        "Assistant UID",
         defaults.assistant_uid,
+        hint=(
+            "Non-root numeric Linux User ID for Assistant containers "
+            "(owns /data/skills; leave default unless already in use)."
+        ),
         input_fn=input_fn,
         output_fn=output_fn,
         validator=lambda v: None if v > 0 else "UID must be a positive non-root integer",
     )
     media_default = defaults.media_uid if defaults.media_uid != assistant_uid else assistant_uid + 1
     media_uid = _prompt_int(
-        "Media UID (non-root, must differ from Assistant UID)",
+        "Media UID",
         media_default,
+        hint=(
+            "Separate non-root numeric Linux User ID for Media containers "
+            "(owns /data/media and /data/torrents; must differ from Assistant UID)."
+        ),
         input_fn=input_fn,
         output_fn=output_fn,
         validator=lambda v: (
@@ -1145,13 +1171,23 @@ def prompt_interactive_config(
     data_dir = _prompt_text(
         "Host data directory (DATA_DIR)",
         defaults.data_dir,
+        hint=(
+            "Host path storing skills, media, torrents, and service configs "
+            "(ideally a dedicated disk/LVM volume)."
+        ),
         input_fn=input_fn,
         output_fn=output_fn,
         validator=lambda v: None if v.strip() else "DATA_DIR cannot be empty",
     )
+
+    output_fn("--- 2. AI & Sandbox Runtime ---")
     llm_provider = _prompt_text(
-        f"LLM provider ({'/'.join(SUPPORTED_LLM_PROVIDERS)})",
+        "LLM provider",
         defaults.llm_provider,
+        hint=(
+            "Direct LLM provider SDK to use (LangSmith tracing stays disabled by default).\n"
+            f"Options: {' | '.join(SUPPORTED_LLM_PROVIDERS)}"
+        ),
         input_fn=input_fn,
         output_fn=output_fn,
         validator=lambda v: (
@@ -1161,8 +1197,12 @@ def prompt_interactive_config(
         ),
     )
     untrusted_runtime = _prompt_text(
-        f"Untrusted sandbox runtime ({'/'.join(SUPPORTED_UNTRUSTED_RUNTIMES)})",
+        "Untrusted sandbox runtime",
         defaults.untrusted_runtime,
+        hint=(
+            "Docker runtime for untrusted sandboxes (qbittorrent, pdf-parser, cart-worker).\n"
+            "Use 'runc' for standard Docker, or 'runsc' only if gVisor is installed on this host."
+        ),
         input_fn=input_fn,
         output_fn=output_fn,
         validator=lambda v: (
@@ -1171,9 +1211,15 @@ def prompt_interactive_config(
             else f"choose one of {', '.join(SUPPORTED_UNTRUSTED_RUNTIMES)}"
         ),
     )
+
+    output_fn("--- 3. Telegram Access & Household Group ---")
     user_id = _prompt_text(
-        "Primary admin user id (letters/digits/_/-)",
+        "Primary admin user ID",
         defaults.user_id,
+        hint=(
+            "Short handle for the primary admin (names your Gmail token file <id>_gmail.json; "
+            "letters, digits, '_' or '-')."
+        ),
         input_fn=input_fn,
         output_fn=output_fn,
         validator=lambda v: (
@@ -1183,6 +1229,10 @@ def prompt_interactive_config(
     telegram_user_id = _prompt_int(
         "Primary admin Telegram user ID",
         defaults.telegram_user_id,
+        hint=(
+            "Your numeric Telegram user ID (message @userinfobot in Telegram, or press Enter\n"
+            "to keep a placeholder and edit config/users.yaml later)."
+        ),
         input_fn=input_fn,
         output_fn=output_fn,
         validator=lambda v: None if v > 0 else "Telegram user ID must be a positive integer",
@@ -1190,12 +1240,17 @@ def prompt_interactive_config(
     group_id = _prompt_int(
         "Shared household Telegram group ID",
         defaults.group_id,
+        hint=(
+            "Negative numeric ID of your shared household Telegram group (e.g. -1001234567890).\n"
+            "Press Enter to keep a placeholder and update config/users.yaml later."
+        ),
         input_fn=input_fn,
         output_fn=output_fn,
     )
     group_name = _prompt_text(
         "Shared household group name",
         defaults.group_name,
+        hint="Friendly display name for your shared household group in config/users.yaml.",
         input_fn=input_fn,
         output_fn=output_fn,
         validator=lambda v: None if v.strip() else "group name cannot be empty",
@@ -1303,9 +1358,8 @@ def run_setup(
     output_fn("")
     output_fn("Next steps:")
     output_fn("  1. Fill API keys / TELEGRAM_BOT_TOKEN in .env")
-    output_fn("  2. Run: python3 scripts/setup.py --oauth-helper")
-    output_fn("  3. Run: python3 scripts/setup.py --check")
-    output_fn(f"  4. Follow {DEPLOYMENT_GUIDE_PATH} to start and wire the media/assistant stacks")
+    output_fn("  2. Run: make oauth && make check")
+    output_fn(f"  3. Continue with {DEPLOYMENT_GUIDE_PATH} (Steps 5-7) to launch the stacks")
     return 0
 
 
