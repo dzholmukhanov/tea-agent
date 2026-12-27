@@ -71,6 +71,27 @@ def _normalize_list(value: Any) -> list[str]:
     return []
 
 
+def _normalize_env_map(value: Any) -> dict[str, str]:
+    if isinstance(value, dict):
+        return {str(k): "" if v is None else str(v) for k, v in value.items()}
+    if isinstance(value, list):
+        env_map: dict[str, str] = {}
+        for item in value:
+            text = str(item)
+            if "=" in text:
+                k, v = text.split("=", 1)
+                env_map[k] = v
+            else:
+                env_map[text] = ""
+        return env_map
+    return {}
+
+
+def _is_root_id(raw: str) -> bool:
+    val = raw.strip()
+    return not val or val in {"0", "0:0", "root", "root:root"} or val.startswith("0:")
+
+
 def _extract_volume_sources_and_targets(volumes: Any) -> list[tuple[str, str]]:
     pairs: list[tuple[str, str]] = []
     if not isinstance(volumes, list):
@@ -152,7 +173,21 @@ def validate_compose_document(doc: dict[str, Any], *, is_root: bool = False) -> 
             )
 
         user = str(svc.get("user", "")).strip()
-        if not user or user in {"0", "0:0", "root", "root:root"} or user.startswith("0:"):
+        if svc_name == "gluetun" and not user:
+            # Sole documented exception (AGENTS.md): gluetun needs container init root
+            # with ONLY NET_ADMIN to write /etc/resolv.conf, create the tunnel, and set iptables.
+            cap_add = {c.upper() for c in _normalize_list(svc.get("cap_add"))}
+            if cap_add != {"NET_ADMIN"}:
+                violations.append(
+                    f"Service 'gluetun' running without non-root user MUST set "
+                    f"cap_add: [NET_ADMIN] only (got {sorted(cap_add)!r})"
+                )
+            env_map = _normalize_env_map(svc.get("environment"))
+            if _is_root_id(env_map.get("PUID", "")) or _is_root_id(env_map.get("PGID", "")):
+                violations.append(
+                    "Service 'gluetun' running without non-root user MUST set non-root PUID/PGID"
+                )
+        elif _is_root_id(user):
             violations.append(f"Service '{svc_name}' MUST specify a non-root user (got {user!r})")
 
         # 4. Network isolation rules
@@ -431,6 +466,24 @@ class TestInvariantValidators(unittest.TestCase):
         }
         violations = validate_compose_document(doc)
         self.assertTrue(any("UNTRUSTED_RUNTIME" in v for v in violations))
+
+    def test_gluetun_exception_requires_net_admin_only_and_non_root_puid_pgid(self) -> None:
+        valid_gluetun = {
+            "image": "qmcgaw/gluetun:v3",
+            "cap_drop": ["ALL"],
+            "cap_add": ["NET_ADMIN"],
+            "security_opt": ["no-new-privileges:true"],
+            "environment": {"PUID": "${MEDIA_UID:-10002}", "PGID": "${MEDIA_GID:-10002}"},
+        }
+        self.assertEqual(validate_compose_document({"services": {"gluetun": valid_gluetun}}), [])
+
+        bad_caps = {**valid_gluetun, "cap_add": ["NET_ADMIN", "SYS_ADMIN"]}
+        bad_caps_violations = validate_compose_document({"services": {"gluetun": bad_caps}})
+        self.assertTrue(any("NET_ADMIN" in v for v in bad_caps_violations))
+
+        missing_puid = {**valid_gluetun, "environment": {"TZ": "UTC"}}
+        puid_violations = validate_compose_document({"services": {"gluetun": missing_puid}})
+        self.assertTrue(any("PUID/PGID" in v for v in puid_violations))
 
 
 if __name__ == "__main__":

@@ -93,10 +93,16 @@ class TestMediaComposeStack(unittest.TestCase):
     def test_every_service_is_hardened_and_runs_as_media_uid(self) -> None:
         for name, svc in self.services.items():
             with self.subTest(service=name):
-                self.assertEqual(svc.get("user"), "${MEDIA_UID:-10002}:${MEDIA_GID:-10002}")
                 self.assertIn("ALL", svc.get("cap_drop", []))
                 self.assertIn("no-new-privileges:true", svc.get("security_opt", []))
                 self.assertIsNot(svc.get("privileged"), True)
+                if name == "gluetun":
+                    self.assertNotIn("user", svc)
+                    env = svc.get("environment", {})
+                    self.assertEqual(env.get("PUID"), "${MEDIA_UID:-10002}")
+                    self.assertEqual(env.get("PGID"), "${MEDIA_GID:-10002}")
+                else:
+                    self.assertEqual(svc.get("user"), "${MEDIA_UID:-10002}:${MEDIA_GID:-10002}")
 
     def test_network_boundaries_and_media_bridge_isolation(self) -> None:
         networks = self.doc.get("networks", {})
@@ -129,6 +135,8 @@ class TestMediaComposeStack(unittest.TestCase):
         self.assertEqual(env.get("WIREGUARD_ADDRESSES"), "${WIREGUARD_ADDRESSES:-}")
         self.assertEqual(env.get("VPN_SERVER_COUNTRIES"), "${VPN_SERVER_COUNTRIES:-}")
         self.assertEqual(env.get("FIREWALL"), "on")
+        self.assertEqual(env.get("DNS_SERVER"), "on")
+        self.assertNotIn("DOT", env)
 
     def test_qbittorrent_routes_exclusively_through_gluetun_with_untrusted_runtime(self) -> None:
         qbt = self.services["qbittorrent"]

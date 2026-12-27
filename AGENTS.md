@@ -23,7 +23,7 @@ These rules are enforced both by code review and automatically by `tests/test_in
    - `pdf-parser` MUST run with `network_mode: none`.
    - `qbittorrent` MUST run exclusively inside `network_mode: service:gluetun`.
 5. **Container Hardening:**
-   - Every service runs as a non-root UID/GID, with distinct UIDs for the Assistant stack (`ASSISTANT_UID`, default `10001`) vs. the Media stack (`MEDIA_UID`, default `10002`).
+   - Every service runs as a non-root UID/GID, with distinct UIDs for the Assistant stack (`ASSISTANT_UID`, default `10001`) vs. the Media stack (`MEDIA_UID`, default `10002`). The sole exception is `gluetun`, which initializes `/etc/resolv.conf`, WireGuard, and `iptables` as container root with only `NET_ADMIN` while mapping `/gluetun` file ownership via `PUID`/`PGID` (`MEDIA_UID`/`MEDIA_GID`).
    - Every service MUST set `cap_drop: [ALL]` and `security_opt: [no-new-privileges:true]`.
    - Untrusted containers (`cart-worker`, `pdf-parser`, `qbittorrent`) MUST support an optional gVisor runtime (`runtime: ${UNTRUSTED_RUNTIME:-runc}`).
 6. **Direct LLM Calls Only:**
