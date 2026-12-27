@@ -41,13 +41,21 @@ curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker "$USER"
 ```
 
-Log out and SSH back in so the `docker` group takes effect, then verify Docker and inspect Intel Quick Sync device group IDs (if using `compose.intel-quicksync.yml`):
+Log out and SSH back in so the `docker` group takes effect, then verify Docker and check whether your host has an **Intel iGPU with Quick Sync**:
 
 ```bash
 docker --version && docker compose version
+
+# Check CPU/GPU and inspect Intel Quick Sync device + group IDs
+lscpu | grep -i "model name"
+lspci | grep -iE "vga|display|3d"
 ls -la /dev/dri/
 getent group render video   # Use the numeric GIDs for RENDER_GID and VIDEO_GID in .env
 ```
+
+> **Why Intel Quick Sync is optional:** Hardware transcoding lives in a separate override ([`compose.intel-quicksync.yml`](../compose.intel-quicksync.yml)) because it mounts `/dev/dri` and sets Intel's `iHD` VA-API driver, which would fail or misconfigure hosts without an Intel iGPU (AMD/ARM servers, VMs, or macOS dev machines). Direct Play never needs Quick Sync; Quick Sync helps when Jellyfin has to transcode 4K video or burn in subtitles for a client.
+> - **Intel CPU/iGPU with `/dev/dri/renderD128` present:** Record the numeric `render` and `video` GIDs above (you can also confirm the render device group with `stat -c '%g' /dev/dri/renderD128`) and use `make up-media-quicksync` in Step 5.
+> - **No Intel iGPU (AMD/ARM, VM, or no `/dev/dri/renderD128`):** Leave `RENDER_GID`/`VIDEO_GID` at their defaults and use `make up-media` in Step 5.
 
 ---
 
@@ -82,10 +90,10 @@ sudo cp -n examples/starter-household/skills/* /data/skills/
 sudo chown -R 10001:10001 /data/skills
 ```
 
-Edit the generated gitignored local files:
+Edit the generated gitignored local files (need step-by-step help creating any key or token? See the **[Credentials & Keys Setup Guide](credentials-guide.md)**):
 
 - **`.env`:**
-  - `TZ`, `RENDER_GID`, `VIDEO_GID`
+  - `TZ` (and if using Intel Quick Sync in Step 5, set `RENDER_GID` and `VIDEO_GID` to the numeric GIDs from Step 2; defaults are `109` and `44`, and they are ignored when running `make up-media`)
   - `TELEGRAM_BOT_TOKEN` (from `@BotFather`; disable **Group Privacy** in BotFather if you want the bot to read non-command messages in your household group)
   - Direct LLM API key (`ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENAI_API_KEY`, or `OLLAMA_BASE_URL`) — `LANGSMITH_TRACING=false` remains enforced
   - WireGuard VPN credentials (`VPN_SERVICE_PROVIDER`, `WIREGUARD_PRIVATE_KEY`, `WIREGUARD_ADDRESSES`, `VPN_SERVER_COUNTRIES`) and `SUBTITLE_LANGUAGES`
@@ -117,10 +125,12 @@ sed -i 's/^UNTRUSTED_RUNTIME=.*/UNTRUSTED_RUNTIME=runsc/' .env
 
 ## 5. Start & Wire the Media Stack (`--profile media`)
 
-Start the Media stack (use `make up-media` instead if your host does not have an Intel iGPU):
+Start the Media stack using the Intel Quick Sync override if your host has an Intel iGPU with `/dev/dri/renderD128` (otherwise run `make up-media` for Direct Play / CPU fallback):
 
 ```bash
 make up-media-quicksync
+# Without an Intel iGPU:
+# make up-media
 ```
 
 1. **Verify the WireGuard VPN kill-switch** before downloading anything:

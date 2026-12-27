@@ -120,6 +120,7 @@ make security-check    # Gitleaks secret & policy scan (.gitleaks.toml)
 ## Documentation & Licensing
 
 - [docs/deployment.md](docs/deployment.md) — End-to-end bare-metal host setup, `/data` provisioning, Media stack wiring, and smoke tests
+- [docs/credentials-guide.md](docs/credentials-guide.md) — Beginner-friendly walkthrough for creating VPN, Telegram, LLM, Radarr/Seerr, and Google OAuth keys
 - [AGENTS.md](AGENTS.md) — Hard security & architecture invariants and contributor workflow rules
 - [ROADMAP.md](ROADMAP.md) — Milestone waves and implementation status
 - [docs/contracts/mcp-tools.md](docs/contracts/mcp-tools.md) — Frozen MCP tool and sandbox interface contracts
