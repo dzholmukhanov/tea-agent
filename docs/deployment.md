@@ -138,6 +138,11 @@ make up-media-quicksync
    docker exec tea-gluetun wget -qO- https://ipinfo.io
    ```
    Confirm the returned IP/location belongs to your VPN provider, not your home ISP.
+   - *(Tip: If `tea-gluetun` loops on WireGuard `i/o timeout`, your provider may have rotated server keys since the image was built. Refresh `/data/config/gluetun/servers.json` once and recreate `gluetun`:)*
+     ```bash
+     docker run --rm -v /data/config/gluetun:/gluetun qmcgaw/gluetun:v3 update -enduser -providers <provider> -minratio 0.5
+     sudo chown -R 10002:10002 /data/config/gluetun && sudo chmod 755 /data/config/gluetun && sudo chmod 644 /data/config/gluetun/servers.json
+     ```
 
 2. **Open a one-time SSH tunnel from your workstation** to reach the localhost-bound admin UIs safely:
    ```bash

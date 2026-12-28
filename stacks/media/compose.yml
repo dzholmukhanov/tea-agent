@@ -144,9 +144,11 @@ services:
       VPN_TYPE: "${VPN_TYPE:-wireguard}"
       WIREGUARD_PRIVATE_KEY: "${WIREGUARD_PRIVATE_KEY:-}"
       WIREGUARD_ADDRESSES: "${WIREGUARD_ADDRESSES:-}"
-      VPN_SERVER_COUNTRIES: "${VPN_SERVER_COUNTRIES:-}"
+      SERVER_COUNTRIES: "${VPN_SERVER_COUNTRIES:-}"
       FIREWALL: "on"
       DNS_SERVER: "on"
+      HEALTH_SMALL_CHECK_TYPE: "dns"
+      UPDATER_PERIOD: "480h"
     ports:
       # qBittorrent WebUI (exposed via Gluetun's shared network namespace on localhost)
       - "127.0.0.1:8080:8080"

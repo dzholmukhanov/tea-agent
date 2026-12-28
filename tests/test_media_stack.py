@@ -133,9 +133,11 @@ class TestMediaComposeStack(unittest.TestCase):
         self.assertEqual(env.get("VPN_TYPE"), "${VPN_TYPE:-wireguard}")
         self.assertEqual(env.get("WIREGUARD_PRIVATE_KEY"), "${WIREGUARD_PRIVATE_KEY:-}")
         self.assertEqual(env.get("WIREGUARD_ADDRESSES"), "${WIREGUARD_ADDRESSES:-}")
-        self.assertEqual(env.get("VPN_SERVER_COUNTRIES"), "${VPN_SERVER_COUNTRIES:-}")
+        self.assertEqual(env.get("SERVER_COUNTRIES"), "${VPN_SERVER_COUNTRIES:-}")
         self.assertEqual(env.get("FIREWALL"), "on")
         self.assertEqual(env.get("DNS_SERVER"), "on")
+        self.assertEqual(env.get("HEALTH_SMALL_CHECK_TYPE"), "dns")
+        self.assertEqual(env.get("UPDATER_PERIOD"), "480h")
         self.assertNotIn("DOT", env)
 
     def test_qbittorrent_routes_exclusively_through_gluetun_with_untrusted_runtime(self) -> None:
