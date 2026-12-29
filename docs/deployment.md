@@ -116,10 +116,12 @@ curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/key
 echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" \
   | sudo tee /etc/apt/sources.list.d/gvisor.list > /dev/null
 sudo apt update && sudo apt install -y runsc
-sudo runsc install && sudo systemctl restart docker
+sudo runsc install -- --network=host && sudo systemctl restart docker
 docker run --runtime=runsc --rm hello-world
 sed -i 's/^UNTRUSTED_RUNTIME=.*/UNTRUSTED_RUNTIME=runsc/' .env
 ```
+
+> **Note (`--network=host` on `runsc`):** Passing `-- --network=host` to `runsc install` tells gVisor to use each container's assigned Linux network namespace (rather than replacing it with Netstack), which is required so `qbittorrent` can share `gluetun`'s VPN namespace cleanly without breaking `gluetun`'s routes or port `8080`.
 
 ---
 
@@ -152,9 +154,10 @@ make up-media-quicksync
 
 3. **Wire services in order:**
    1. **qBittorrent (`http://localhost:8080`):** Retrieve the initial temp password with `docker logs tea-qbittorrent`, change it, and set Default Save Path to `/data/torrents`.
-   2. **Radarr (`http://localhost:7878`):** Add Root Folder `/data/media/movies`; add qBittorrent as a Download Client (`gluetun`, port `8080`); copy Radarr's API key into `.env` as `RADARR_API_KEY=...`, then sync the declarative **`4K Wi-Fi`** quality profile:
+   2. **Radarr (`http://localhost:7878`):** Add Root Folder `/data/media/movies`; add qBittorrent as a Download Client (`gluetun`, port `8080`); copy Radarr's API key into `.env` as `RADARR_API_KEY=...`, then reload `recyclarr` and sync the declarative **`4K Wi-Fi`** quality profile immediately:
       ```bash
-      docker compose --profile media restart recyclarr
+      docker compose --profile media up -d --force-recreate recyclarr
+      docker exec tea-recyclarr recyclarr sync
       ```
    3. **Prowlarr (`http://localhost:9696`):** Add your indexers and connect Radarr (`http://radarr:7878`).
    4. **Bazarr (`http://localhost:6767`):** Connect Radarr, configure subtitle providers & `SUBTITLE_LANGUAGES`, and enable audio sync.

@@ -33,7 +33,7 @@ networks:
 services:
   jellyfin:
     <<: *media-hardened
-    image: jellyfin/jellyfin:10.10
+    image: jellyfin/jellyfin:latest
     container_name: tea-jellyfin
     environment:
       TZ: "${TZ:-UTC}"

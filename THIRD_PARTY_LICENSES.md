@@ -8,7 +8,7 @@ This repository (`tea-agent`) is licensed under the [MIT License](LICENSE).
 
 | Project | Image Reference | License | Source |
 | :--- | :--- | :--- | :--- |
-| Jellyfin | `jellyfin/jellyfin:10.10` | GPL-2.0 | https://github.com/jellyfin/jellyfin |
+| Jellyfin | `jellyfin/jellyfin:latest` | GPL-2.0 | https://github.com/jellyfin/jellyfin |
 | Seerr | `ghcr.io/seerr-team/seerr:latest` | MIT | https://github.com/seerr-team/seerr |
 | Radarr | `ghcr.io/home-operations/radarr:5` | GPL-3.0 (app) / BSD-3-Clause (image) | https://github.com/Radarr/Radarr |
 | Recyclarr | `ghcr.io/recyclarr/recyclarr:7` | MIT | https://github.com/recyclarr/recyclarr |
