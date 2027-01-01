@@ -93,7 +93,7 @@ sudo chown -R 10001:10001 /data/skills
 Edit the generated gitignored local files (need step-by-step help creating any key or token? See the **[Credentials & Keys Setup Guide](credentials-guide.md)**):
 
 - **`.env`:**
-  - `TZ` (and if using Intel Quick Sync in Step 5, set `RENDER_GID` and `VIDEO_GID` to the numeric GIDs from Step 2; defaults are `109` and `44`, and they are ignored when running `make up-media`)
+  - `TZ` (`make init` auto-detects `RENDER_GID` and `VIDEO_GID` on Linux hosts with `/dev/dri/renderD128`; defaults are `109` and `44`, and they are ignored when running `make up-media`)
   - `TELEGRAM_BOT_TOKEN` (from `@BotFather`; disable **Group Privacy** in BotFather if you want the bot to read non-command messages in your household group)
   - Direct LLM API key (`ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENAI_API_KEY`, or `OLLAMA_BASE_URL`) — `LANGSMITH_TRACING=false` remains enforced
   - WireGuard VPN credentials (`VPN_SERVICE_PROVIDER`, `WIREGUARD_PRIVATE_KEY`, `WIREGUARD_ADDRESSES`, `VPN_SERVER_COUNTRIES`) and `SUBTITLE_LANGUAGES`
@@ -137,33 +137,33 @@ make up-media-quicksync
 
 1. **Verify the WireGuard VPN kill-switch** before downloading anything:
    ```bash
-   docker exec tea-gluetun wget -qO- https://ipinfo.io
+   make vpn-check
+   # Runs: docker exec tea-gluetun wget -O- --timeout=5 https://ipinfo.io
    ```
    Confirm the returned IP/location belongs to your VPN provider, not your home ISP.
-   - *(Tip: If `tea-gluetun` loops on WireGuard `i/o timeout`, your provider may have rotated server keys since the image was built. Refresh `/data/config/gluetun/servers.json` once and recreate `gluetun`:)*
-     ```bash
-     docker run --rm -v /data/config/gluetun:/gluetun qmcgaw/gluetun:v3 update -enduser -providers <provider> -minratio 0.5
-     sudo chown -R 10002:10002 /data/config/gluetun && sudo chmod 755 /data/config/gluetun && sudo chmod 644 /data/config/gluetun/servers.json
-     ```
+   - *(Tip: If `tea-gluetun` loops on WireGuard `i/o timeout`, your provider may have rotated server keys since the image was built. Refresh `/data/config/gluetun/servers.json` and recreate `gluetun` + `qbittorrent` with `make vpn-update-servers`.)*
 
-2. **Open a one-time SSH tunnel from your workstation** to reach the localhost-bound admin UIs safely:
+2. **Open an SSH tunnel from your workstation** to reach the localhost-bound admin UIs safely:
    ```bash
    ssh -L 5055:127.0.0.1:5055 -L 7878:127.0.0.1:7878 -L 9696:127.0.0.1:9696 \
        -L 6767:127.0.0.1:6767 -L 8080:127.0.0.1:8080 <user>@<host-ip>
    ```
+   - *(Tip: Because laptop sleep closes SSH tunnels, you can save those `LocalForward` lines under a `Host tea-tunnel` entry in `~/.ssh/config` and reconnect with `ssh -N tea-tunnel` — or `autossh -M 0 -N tea-tunnel` to auto-reconnect after sleep.)*
 
-3. **Wire services in order:**
-   1. **qBittorrent (`http://localhost:8080`):** Retrieve the initial temp password with `docker logs tea-qbittorrent`, change it, and set Default Save Path to `/data/torrents`.
-   2. **Radarr (`http://localhost:7878`):** Add Root Folder `/data/media/movies`; add qBittorrent as a Download Client (`gluetun`, port `8080`); copy Radarr's API key into `.env` as `RADARR_API_KEY=...`, then reload `recyclarr` and sync the declarative **`4K Wi-Fi`** quality profile immediately:
+3. **Wire services in order:** *(Inside each app's settings, always use Docker Compose service names like `gluetun:8080`, `radarr:7878`, `prowlarr:9696`, and `jellyfin:8096` — never `localhost`, which refers to each container itself.)*
+   1. **qBittorrent (`http://localhost:8080`):** Retrieve the initial temp password with `docker logs tea-qbittorrent`, change it under *Settings → Web UI*, set Default Save Path to `/data/torrents`, and scroll down to click **Save**.
+   2. **Radarr (`http://localhost:7878`):** Add Root Folder `/data/media/movies`; add qBittorrent as a Download Client (`gluetun`, port `8080`, Use SSL unchecked — Username/Password can be left blank because `qbittorrent` bypasses auth on the internal `media_internal` subnet); copy Radarr's API key into `.env` as `RADARR_API_KEY=...`, then sync the declarative **`4K Wi-Fi`** quality profile immediately:
       ```bash
-      docker compose --profile media up -d --force-recreate recyclarr
-      docker exec tea-recyclarr recyclarr sync
+      make recyclarr-sync
       ```
-   3. **Prowlarr (`http://localhost:9696`):** Add your indexers and connect Radarr (`http://radarr:7878`).
-   4. **Bazarr (`http://localhost:6767`):** Connect Radarr, configure subtitle providers & `SUBTITLE_LANGUAGES`, and enable audio sync.
-   5. **Jellyfin (`http://<host-ip>:8096`):** Add a Movies library pointing to `/data/media/movies` (mounted read-only). If using Quick Sync, enable **Intel QuickSync (QSV)** under *Dashboard → Playback → Transcoding*.
-   6. **Seerr (`http://localhost:5055`):** Connect Jellyfin (`http://jellyfin:8096`) and Radarr (`http://radarr:7878`, default profile `4K Wi-Fi`), then copy Seerr's API key into `.env` as `SEERR_API_KEY=...`.
-      - *(Optional)* To let family devices reach Seerr directly on the LAN without a reverse proxy, change Seerr's port in `stacks/media/compose.yml` from `127.0.0.1:5055:5055` to `5055:5055` and run `sudo ufw allow 5055/tcp`.
+   3. **Prowlarr (`http://localhost:9696`):** Add your indexers and connect Radarr under *Settings → Apps* (`Sync Level: Full Sync`, Prowlarr Server `http://prowlarr:9696`, Radarr Server `http://radarr:7878`, Radarr API key). *(Avoid putting Prowlarr tags on indexers unless Radarr also carries the same tags in Prowlarr, otherwise Prowlarr will skip syncing those indexers.)*
+   4. **Bazarr (`http://localhost:6767`):** Connect Radarr (`radarr`, port `7878`), configure subtitle providers & `SUBTITLE_LANGUAGES`, and enable audio sync.
+   5. **Jellyfin (`http://<host-ip>:8096`):** Complete the welcome wizard first, add a Movies library pointing to `/data/media/movies` (mounted read-only), and if using Quick Sync, enable **Intel QuickSync (QSV)** under *Dashboard → Playback → Transcoding*.
+   6. **Seerr (`http://localhost:5055`):**
+      - Sign in with your Jellyfin admin account (`http://`, Hostname `jellyfin`, Port `8096`, URL Base empty).
+      - Connect Radarr (`radarr`, port `7878`, Radarr API key), click **Test** to populate Quality Profiles/Root Folders/Tags, select default profile **`4K Wi-Fi`**, and check **Enable Automatic Search**.
+      - Copy Seerr's API key into `.env` as `SEERR_API_KEY=...`.
+      - *(Optional)* To let family devices reach Seerr directly on the LAN without an SSH tunnel, set `SEERR_BIND_IP=0.0.0.0` in `.env`, run `make up-media-quicksync` (or `make up-media`), and run `sudo ufw allow 5055/tcp`.
 
 ---
 
@@ -181,6 +181,10 @@ Verify core invariants from Telegram:
 
 ---
 
-## 7. Connect Streaming Clients
+## 7. Connect Streaming Clients & Everyday Tips
 
 Point your TV / mobile Jellyfin clients at `http://<host-ip>:8096` and play a 4K movie to verify smooth **Direct Play** over local Wi-Fi.
+
+- **Faster TV sign-in (Quick Connect):** On your TV, choose Quick Connect to get a 6-digit code, then open `http://<host-ip>:8096` in your phone/laptop browser → click your **profile icon** (top-right) → **Quick Connect** → enter the code and click **Authorize**.
+- **Deleting movies properly:** Jellyfin mounts `/data/media` **read-only (`:ro`)** by design so TV clients cannot delete files. Delete movies in **Radarr** (check *Delete movie folder*) and also remove the torrent + files in **qBittorrent** to reclaim hardlinked disk space; Jellyfin clears removed movies on its next library scan.
+- **Multi-language / non-English movies:** Recyclarr manages `4K Wi-Fi` daily, so for another language (e.g. Russian dubs/dual-audio), **Clone** `4K Wi-Fi` in Radarr (e.g. `4K Wi-Fi (Russian)`), set **Language: `Any`** (many non-English tracker titles omit language tags), tag those indexers in **Radarr → Settings → Indexers**, and click **Test** in Seerr's Radarr config to select the profile/tag. For original audio with multi-language subtitles, configure your languages in **Bazarr**.

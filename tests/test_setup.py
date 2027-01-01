@@ -723,3 +723,67 @@ class TestDataDirAndStarterSkills:
         )
         assert rc == 0
         assert any("No starter skills found" in line for line in lines)
+
+
+class TestHostGpuGidDetection:
+    def test_detects_gids_from_grp_and_falls_back_when_missing(self, tmp_path: Path) -> None:
+        class _FakeGroup:
+            def __init__(self, gid: int) -> None:
+                self.gr_gid = gid
+
+        class _FakeGrp:
+            def __init__(self, mapping: dict[str, int]) -> None:
+                self._mapping = mapping
+
+            def getgrnam(self, name: str) -> _FakeGroup:
+                if name not in self._mapping:
+                    raise KeyError(name)
+                return _FakeGroup(self._mapping[name])
+
+        missing_dri = tmp_path / "no-renderD128"
+        render_gid, video_gid = setup_mod.detect_host_gpu_gids(
+            missing_dri,
+            grp_module=_FakeGrp({"render": 993, "video": 44}),
+        )
+        assert (render_gid, video_gid) == (993, 44)
+
+        fallback_render, fallback_video = setup_mod.detect_host_gpu_gids(
+            missing_dri,
+            grp_module=_FakeGrp({}),
+        )
+        assert (fallback_render, fallback_video) == (
+            setup_mod.DEFAULT_RENDER_GID,
+            setup_mod.DEFAULT_VIDEO_GID,
+        )
+
+    def test_cli_render_and_video_gid_overrides(self, tmp_path: Path) -> None:
+        ws = _seed_workspace(tmp_path)
+        rc = setup_mod.main(
+            [
+                "--repo-root",
+                str(ws),
+                "--non-interactive",
+                "--render-gid",
+                "992",
+                "--video-gid",
+                "45",
+            ],
+            output_fn=lambda _line: None,
+        )
+        assert rc == 0
+        env_values = setup_mod.parse_env_file(ws / ".env")
+        assert env_values["RENDER_GID"] == "992"
+        assert env_values["VIDEO_GID"] == "45"
+
+        rc_bad = setup_mod.main(
+            [
+                "--repo-root",
+                str(ws),
+                "--non-interactive",
+                "--force",
+                "--render-gid",
+                "0",
+            ],
+            output_fn=lambda _line: None,
+        )
+        assert rc_bad == 1

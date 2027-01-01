@@ -113,6 +113,7 @@ class TestMediaComposeStack(unittest.TestCase):
         self.assertEqual(
             set(self.services["seerr"]["networks"]), {"media_internal", "media_bridge"}
         )
+        self.assertIn("${SEERR_BIND_IP:-127.0.0.1}:5055:5055", self.services["seerr"]["ports"])
 
         for name in ("jellyfin", "radarr", "recyclarr", "prowlarr", "bazarr", "gluetun"):
             with self.subTest(service=name):

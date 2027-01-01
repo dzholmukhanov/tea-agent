@@ -57,7 +57,7 @@ services:
       LOG_LEVEL: info
       PORT: "5055"
     ports:
-      - "127.0.0.1:5055:5055"
+      - "${SEERR_BIND_IP:-127.0.0.1}:5055:5055"
     volumes:
       - "${DATA_DIR:-/data}/config/seerr:/app/config"
     networks:

@@ -43,7 +43,7 @@ This guide walks through **where to get every key, token, and ID** needed for **
    Address = 10.x.x.x/32,fc00:xxxx::x/128
    DNS = ...
    ```
-3. Copy those values into `.env`:
+3. Copy those values **from the `[Interface]` section** (never `[Peer] PublicKey`) into `.env`:
    ```dotenv
    VPN_SERVICE_PROVIDER=mullvad          # or protonvpn, airvpn, ivpn, surfshark, etc.
    VPN_TYPE=wireguard
@@ -51,13 +51,13 @@ This guide walks through **where to get every key, token, and ID** needed for **
    WIREGUARD_ADDRESSES=<paste ONLY the IPv4 Address, e.g. 10.x.x.x/32>
    VPN_SERVER_COUNTRIES=Netherlands      # country where you want torrent traffic to exit
    ```
-   *(If `Address` lists both an IPv4 address like `10.x.x.x/32` and an IPv6 address after a comma, pasting just the IPv4 part is usually cleanest.)*
+   *(Notes: If `Address` lists both IPv4 and IPv6 after a comma, paste only the IPv4 `10.x.x.x/32` part. On Mullvad, your account must have active paid time for handshakes to succeed, and the key shown on Mullvad's **Devices** page is the **public** key — it is supposed to look different from `PrivateKey` in `.conf`.)*
 
 ---
 
 ### 2. Intel Quick Sync Group IDs (`RENDER_GID` and `VIDEO_GID`)
 
-Only needed if your server has an Intel integrated GPU and you plan to start the Media stack with `make up-media-quicksync`. (If you don't have an Intel iGPU and use `make up-media`, you can ignore these.)
+Only needed if your server has an Intel integrated GPU and you plan to start the Media stack with `make up-media-quicksync`. `make init` auto-detects these on Linux hosts when `/dev/dri/renderD128` is present (if you don't have an Intel iGPU and use `make up-media`, you can ignore them).
 
 Run these two commands on your Linux server over SSH:
 
@@ -81,9 +81,9 @@ LIBVA_DRIVER_NAME=iHD
 **Leave `RADARR_API_KEY` and `SEERR_API_KEY` blank before your first start.** These apps create their own API keys the first time they boot:
 
 1. Start the Media stack (`make up-media-quicksync` or `make up-media`) and open the SSH tunnel from [Step 5 of the Deployment Guide](deployment.md#5-start--wire-the-media-stack---profile-media).
-2. **`RADARR_API_KEY`:** Open Radarr at `http://localhost:7878` → **Settings → General → Security → API Key** → copy it into `.env` as `RADARR_API_KEY=<key>`, then run:
+2. **`RADARR_API_KEY`:** Open Radarr at `http://localhost:7878` → **Settings → General → Security → API Key** → copy it into `.env` as `RADARR_API_KEY=<key>`, then reload Recyclarr and sync immediately:
    ```bash
-   docker compose --profile media restart recyclarr
+   make recyclarr-sync
    ```
 3. **`SEERR_API_KEY`:** *(Only needed once you connect the Assistant stack.)* Open Seerr at `http://localhost:5055` → **Settings → General → API Key** → copy it into `.env` as `SEERR_API_KEY=<key>`.
 

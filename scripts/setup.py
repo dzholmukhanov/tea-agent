@@ -31,6 +31,11 @@ from urllib.parse import urlencode
 
 import yaml
 
+try:
+    import grp
+except ImportError:  # pragma: no cover - non-POSIX platforms
+    grp = None  # type: ignore[assignment]
+
 # Hard invariant: strictly drafts-only Gmail OAuth scopes.
 ALLOWED_GMAIL_SCOPES: tuple[str, ...] = (
     "https://www.googleapis.com/auth/gmail.readonly",
@@ -61,6 +66,9 @@ USER_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 GMAIL_TOKEN_FILENAME_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]{0,63})_gmail\.json$")
 CRON_FIELD_RE = re.compile(r"^[0-9A-Za-z*/,\-]+$")
 
+DEFAULT_RENDER_GID = 109
+DEFAULT_VIDEO_GID = 44
+
 DATA_SUBDIR_ROLES: tuple[tuple[str, str], ...] = (
     ("skills", "assistant"),
     ("torrents", "media"),
@@ -78,6 +86,8 @@ class SetupConfig:
     assistant_gid: int = 10001
     media_uid: int = 10002
     media_gid: int = 10002
+    render_gid: int = DEFAULT_RENDER_GID
+    video_gid: int = DEFAULT_VIDEO_GID
     data_dir: str = "/data"
     llm_provider: str = "anthropic"
     untrusted_runtime: str = "runc"
@@ -103,6 +113,12 @@ class SetupConfig:
             errors.append(f"MEDIA_UID must be a positive non-root integer (got {self.media_uid}).")
         if self.media_gid <= 0:
             errors.append(f"MEDIA_GID must be a positive non-root integer (got {self.media_gid}).")
+        if self.render_gid <= 0:
+            errors.append(
+                f"RENDER_GID must be a positive non-root integer (got {self.render_gid})."
+            )
+        if self.video_gid <= 0:
+            errors.append(f"VIDEO_GID must be a positive non-root integer (got {self.video_gid}).")
         if self.assistant_uid == self.media_uid:
             errors.append(
                 f"ASSISTANT_UID and MEDIA_UID MUST be distinct (both set to {self.assistant_uid})."
@@ -168,6 +184,42 @@ class SkillCopyResult:
     error: str | None = None
 
 
+def detect_host_gpu_gids(
+    dri_render_path: Path = Path("/dev/dri/renderD128"),
+    *,
+    grp_module: Any = grp,
+) -> tuple[int, int]:
+    """Detect numeric render/video GIDs on Linux hosts, falling back to Compose defaults."""
+    render_gid = DEFAULT_RENDER_GID
+    video_gid = DEFAULT_VIDEO_GID
+
+    try:
+        if dri_render_path.exists():
+            gid = dri_render_path.stat().st_gid
+            if gid > 0:
+                render_gid = gid
+    except OSError:
+        pass
+
+    if render_gid == DEFAULT_RENDER_GID and grp_module is not None:
+        try:
+            gid = int(grp_module.getgrnam("render").gr_gid)
+            if gid > 0:
+                render_gid = gid
+        except (KeyError, AttributeError, ValueError):
+            pass
+
+    if grp_module is not None:
+        try:
+            gid = int(grp_module.getgrnam("video").gr_gid)
+            if gid > 0:
+                video_gid = gid
+        except (KeyError, AttributeError, ValueError):
+            pass
+
+    return render_gid, video_gid
+
+
 def parse_env_file(path: Path) -> dict[str, str]:
     """Parse KEY=VALUE pairs from a dotenv file."""
     values: dict[str, str] = {}
@@ -192,6 +244,8 @@ def render_env_content(config: SetupConfig, template_path: Path | None = None) -
         "ASSISTANT_GID": str(config.assistant_gid),
         "MEDIA_UID": str(config.media_uid),
         "MEDIA_GID": str(config.media_gid),
+        "RENDER_GID": str(config.render_gid),
+        "VIDEO_GID": str(config.video_gid),
         "DATA_DIR": config.data_dir,
         "UNTRUSTED_RUNTIME": config.untrusted_runtime,
         "LLM_PROVIDER": config.llm_provider,
@@ -1262,6 +1316,8 @@ def prompt_interactive_config(
         assistant_gid=assistant_uid,
         media_uid=media_uid,
         media_gid=media_uid,
+        render_gid=defaults.render_gid,
+        video_gid=defaults.video_gid,
         data_dir=data_dir,
         llm_provider=llm_provider,
         untrusted_runtime=untrusted_runtime,
@@ -1427,6 +1483,24 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Non-root GID for the media stack (defaults to --media-uid).",
     )
     parser.add_argument(
+        "--render-gid",
+        type=int,
+        default=None,
+        help=(
+            "Numeric host 'render' GID for Intel Quick Sync "
+            f"(auto-detected on Linux; fallback: {DEFAULT_RENDER_GID})."
+        ),
+    )
+    parser.add_argument(
+        "--video-gid",
+        type=int,
+        default=None,
+        help=(
+            "Numeric host 'video' GID for Intel Quick Sync "
+            f"(auto-detected on Linux; fallback: {DEFAULT_VIDEO_GID})."
+        ),
+    )
+    parser.add_argument(
         "--data-dir",
         default="/data",
         help="Host DATA_DIR root path (default: /data).",
@@ -1504,6 +1578,9 @@ def main(
 
     assistant_gid = args.assistant_gid if args.assistant_gid is not None else args.assistant_uid
     media_gid = args.media_gid if args.media_gid is not None else args.media_uid
+    detected_render_gid, detected_video_gid = detect_host_gpu_gids()
+    render_gid = args.render_gid if args.render_gid is not None else detected_render_gid
+    video_gid = args.video_gid if args.video_gid is not None else detected_video_gid
 
     defaults = SetupConfig(
         tz=args.tz,
@@ -1511,6 +1588,8 @@ def main(
         assistant_gid=assistant_gid,
         media_uid=args.media_uid,
         media_gid=media_gid,
+        render_gid=render_gid,
+        video_gid=video_gid,
         data_dir=args.data_dir,
         llm_provider=args.llm_provider,
         untrusted_runtime=args.untrusted_runtime,

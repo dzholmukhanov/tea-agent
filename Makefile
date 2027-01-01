@@ -1,4 +1,4 @@
-.PHONY: init oauth check up up-assistant up-media up-media-quicksync up-all down test test-invariants lint security-check
+.PHONY: init oauth check up up-assistant up-media up-media-quicksync up-all down vpn-check vpn-update-servers recyclarr-sync test test-invariants lint security-check
 
 PYTHON ?= python3
 COMPOSE ?= docker compose
@@ -28,6 +28,29 @@ up-all:
 
 down:
 	$(COMPOSE) --profile assistant --profile media --profile cart-worker down
+
+vpn-check:
+	docker ps --filter name=tea-gluetun --filter name=tea-qbittorrent --format "table {{.Names}}\t{{.Status}}"
+	docker exec tea-gluetun wget -O- --timeout=5 https://ipinfo.io
+
+vpn-update-servers:
+	@set -a && [ -f .env ] && . ./.env && set +a; \
+	if [ -z "$$VPN_SERVICE_PROVIDER" ]; then \
+		echo "VPN_SERVICE_PROVIDER is not set in .env"; \
+		exit 1; \
+	fi; \
+	DATA_DIR="$${DATA_DIR:-/data}"; \
+	MEDIA_UID="$${MEDIA_UID:-10002}"; \
+	MEDIA_GID="$${MEDIA_GID:-10002}"; \
+	docker run --rm -v "$$DATA_DIR/config/gluetun:/gluetun" qmcgaw/gluetun:v3 update -enduser -providers "$$VPN_SERVICE_PROVIDER" -minratio 0.5 && \
+	sudo chown -R "$$MEDIA_UID:$$MEDIA_GID" "$$DATA_DIR/config/gluetun" && \
+	sudo chmod 755 "$$DATA_DIR/config/gluetun" && \
+	sudo chmod 644 "$$DATA_DIR/config/gluetun/servers.json" && \
+	$(COMPOSE) --profile media up -d --force-recreate gluetun qbittorrent
+
+recyclarr-sync:
+	$(COMPOSE) --profile media up -d --force-recreate recyclarr
+	docker exec tea-recyclarr recyclarr sync
 
 test-invariants:
 	@if $(PYTHON) -c "import yaml" >/dev/null 2>&1; then \
