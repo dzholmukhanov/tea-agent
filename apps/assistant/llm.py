@@ -4,12 +4,22 @@ from __future__ import annotations
 
 import importlib
 import os
+import re
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
 
 from .auth import ToolDefinition
+
+_TOOL_NAME_INVALID_RE = re.compile(r"[^A-Za-z0-9_-]")
+_MAX_PROVIDER_TOOL_NAME_LEN = 64
+_SAFE_SCHEMA_KEYS: frozenset[str] = frozenset(
+    {"type", "description", "properties", "required", "items", "enum"}
+)
+_NON_TEXT_PART_TYPES: frozenset[str] = frozenset(
+    {"thinking", "thought", "reasoning", "tool_use", "function_call"}
+)
 
 LLMProvider = Literal["anthropic", "openai", "google", "ollama"]
 VALID_PROVIDERS: frozenset[str] = frozenset({"anthropic", "openai", "google", "ollama"})
@@ -198,11 +208,168 @@ def create_chat_model(
     raise LLMConfigError(f"Unsupported provider: {config.provider!r}")
 
 
+def sanitize_tool_name(name: str) -> str:
+    """Convert an MCP tool name (e.g. ``media.search_movies``) into a provider-safe identifier.
+
+    Anthropic, OpenAI, and Gemini function declarations require names matching
+    ``^[A-Za-z_][A-Za-z0-9_-]{0,63}$`` (dots are rejected by several providers).
+    """
+    replaced = _TOOL_NAME_INVALID_RE.sub("_", name.replace(".", "__"))
+    if not replaced or not (replaced[0].isalpha() or replaced[0] == "_"):
+        replaced = f"t_{replaced}"
+    return replaced[:_MAX_PROVIDER_TOOL_NAME_LEN]
+
+
+def build_tool_name_maps(
+    tools: Sequence[ToolDefinition],
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Build bijective ``(canonical -> provider_alias, provider_alias -> canonical)`` maps."""
+    to_alias: dict[str, str] = {}
+    from_alias: dict[str, str] = {}
+    for tool in tools:
+        base = sanitize_tool_name(tool.name)
+        alias = base
+        suffix = 2
+        while alias in from_alias and from_alias[alias] != tool.name:
+            tag = f"_{suffix}"
+            alias = f"{base[: _MAX_PROVIDER_TOOL_NAME_LEN - len(tag)]}{tag}"
+            suffix += 1
+        to_alias[tool.name] = alias
+        from_alias[alias] = tool.name
+    return to_alias, from_alias
+
+
+def _sanitize_schema_node(node: Any) -> dict[str, Any]:
+    if not isinstance(node, dict):
+        return {"type": "string"}
+    cleaned: dict[str, Any] = {}
+    for key in _SAFE_SCHEMA_KEYS:
+        if key not in node:
+            continue
+        value = node[key]
+        if key == "properties" and isinstance(value, dict):
+            cleaned["properties"] = {
+                str(prop_name): _sanitize_schema_node(prop_schema)
+                for prop_name, prop_schema in value.items()
+            }
+        elif key == "items":
+            cleaned["items"] = _sanitize_schema_node(value)
+        elif key == "required" and isinstance(value, list):
+            req = [str(item) for item in value if isinstance(item, str)]
+            if req:
+                cleaned["required"] = req
+        elif key == "enum" and isinstance(value, list):
+            cleaned["enum"] = list(value)
+        elif key in {"type", "description"} and isinstance(value, str):
+            cleaned[key] = value
+    if "required" in cleaned and "properties" in cleaned:
+        valid_props = set(cleaned["properties"])
+        filtered_req = [r for r in cleaned["required"] if r in valid_props]
+        if filtered_req:
+            cleaned["required"] = filtered_req
+        else:
+            cleaned.pop("required", None)
+    return cleaned
+
+
+def sanitize_tool_parameters(schema: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return a portable JSON Schema object safe for Gemini, Anthropic, OpenAI, and Ollama."""
+    if not isinstance(schema, Mapping) or not schema:
+        return {"type": "object", "properties": {}}
+    cleaned = _sanitize_schema_node(dict(schema))
+    cleaned.setdefault("type", "object")
+    if cleaned.get("type") == "object" and not isinstance(cleaned.get("properties"), dict):
+        cleaned["properties"] = {}
+    return cleaned
+
+
+def _extract_text_content(content: Any) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for part in content:
+            if isinstance(part, str):
+                if part:
+                    parts.append(part)
+            elif isinstance(part, dict):
+                part_type = str(part.get("type", "")).lower()
+                if part_type in _NON_TEXT_PART_TYPES:
+                    continue
+                text = part.get("text")
+                if isinstance(text, str) and text:
+                    parts.append(text)
+        return "\n".join(parts)
+    return str(content)
+
+
+def _to_langchain_messages(
+    messages: Sequence[dict[str, Any]],
+    *,
+    to_alias: Mapping[str, str],
+    importer: Callable[[str], Any] | None = None,
+) -> list[Any]:
+    """Convert internal orchestrator message dicts into LangChain message objects."""
+    load_module = importer or importlib.import_module
+    try:
+        lc_msg = load_module("langchain_core.messages")
+    except ImportError:
+        lc_msg = None
+
+    def _alias(name: str) -> str:
+        return to_alias.get(name, sanitize_tool_name(name)) if name else ""
+
+    converted: list[Any] = []
+    for msg in messages:
+        role = str(msg.get("role", "user")).lower()
+        content = "" if msg.get("content") is None else str(msg.get("content", ""))
+        if lc_msg is None:
+            converted.append((role, content))
+            continue
+
+        if role == "system":
+            converted.append(lc_msg.SystemMessage(content=content))
+        elif role == "assistant":
+            raw_tool_calls = msg.get("tool_calls") or []
+            if raw_tool_calls:
+                lc_tool_calls = [
+                    {
+                        "id": str(tc.get("id") or f"call-{idx}"),
+                        "name": _alias(str(tc.get("name", ""))),
+                        "args": dict(tc.get("arguments") or tc.get("args") or {}),
+                        "type": "tool_call",
+                    }
+                    for idx, tc in enumerate(raw_tool_calls)
+                ]
+                converted.append(lc_msg.AIMessage(content=content, tool_calls=lc_tool_calls))
+            else:
+                converted.append(lc_msg.AIMessage(content=content))
+        elif role == "tool":
+            converted.append(
+                lc_msg.ToolMessage(
+                    content=content,
+                    tool_call_id=str(msg.get("tool_call_id") or ""),
+                    name=_alias(str(msg.get("name") or "")),
+                )
+            )
+        else:
+            converted.append(lc_msg.HumanMessage(content=content))
+    return converted
+
+
 class LangChainModelAdapter:
     """Adapts a LangChain chat model to the ``LLMBackend`` protocol."""
 
-    def __init__(self, chat_model: Any) -> None:
+    def __init__(
+        self,
+        chat_model: Any,
+        *,
+        importer: Callable[[str], Any] | None = None,
+    ) -> None:
         self._chat_model = chat_model
+        self._importer = importer
 
     def generate(
         self,
@@ -210,38 +377,52 @@ class LangChainModelAdapter:
         tools: Sequence[ToolDefinition],
     ) -> LLMResponse:
         model = self._chat_model
+        to_alias, from_alias = build_tool_name_maps(tools)
+
         if tools and hasattr(model, "bind_tools"):
             tool_schemas = [
                 {
                     "type": "function",
                     "function": {
-                        "name": tool.name,
+                        "name": to_alias[tool.name],
                         "description": tool.description or f"Invoke {tool.name}",
-                        "parameters": tool.input_schema
-                        or {"type": "object", "properties": {}, "additionalProperties": True},
+                        "parameters": sanitize_tool_parameters(tool.input_schema),
                     },
                 }
                 for tool in tools
             ]
             model = model.bind_tools(tool_schemas)
 
-        lc_messages = [(m.get("role", "user"), str(m.get("content", ""))) for m in messages]
+        lc_messages = _to_langchain_messages(
+            messages,
+            to_alias=to_alias,
+            importer=self._importer,
+        )
         raw = model.invoke(lc_messages)
-        content = getattr(raw, "content", "")
-        if isinstance(content, list):
-            content = "\n".join(
-                str(part.get("text", part)) if isinstance(part, dict) else str(part)
-                for part in content
-            )
+        content = _extract_text_content(getattr(raw, "content", ""))
 
         parsed_calls: list[ToolCall] = []
         for idx, call in enumerate(getattr(raw, "tool_calls", None) or []):
             if isinstance(call, dict):
-                parsed_calls.append(
-                    ToolCall(
-                        id=str(call.get("id") or f"call-{idx}"),
-                        name=str(call.get("name", "")),
-                        arguments=dict(call.get("args") or call.get("arguments") or {}),
-                    )
+                call_id = str(call.get("id") or f"call-{idx}")
+                raw_name = str(call.get("name", ""))
+                raw_args = call.get("args")
+                if raw_args is None:
+                    raw_args = call.get("arguments")
+            else:
+                call_id = str(getattr(call, "id", None) or f"call-{idx}")
+                raw_name = str(getattr(call, "name", "") or "")
+                raw_args = getattr(call, "args", None)
+                if raw_args is None:
+                    raw_args = getattr(call, "arguments", None)
+
+            args_dict = dict(raw_args) if isinstance(raw_args, Mapping) else {}
+            canonical_name = from_alias.get(raw_name, raw_name)
+            parsed_calls.append(
+                ToolCall(
+                    id=call_id,
+                    name=canonical_name,
+                    arguments=args_dict,
                 )
-        return LLMResponse(content=str(content), tool_calls=tuple(parsed_calls))
+            )
+        return LLMResponse(content=content, tool_calls=tuple(parsed_calls))

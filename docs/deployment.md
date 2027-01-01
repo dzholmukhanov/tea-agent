@@ -170,7 +170,13 @@ make up-media-quicksync
 ## 6. Start the Assistant Stack & Smoke-Test (`--profile assistant`)
 
 ```bash
+# Start all Assistant services:
 make up-assistant
+
+# Or start with just one action first (e.g. Seerr movie search/requests only):
+# Set ENABLED_MCP_SERVERS=media in .env, then run:
+make up-assistant-only SERVICES="mcp-media"
+
 # Or include the opt-in cart-worker sandbox:
 make up-all
 ```

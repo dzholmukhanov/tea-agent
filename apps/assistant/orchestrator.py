@@ -78,6 +78,7 @@ class AssistantOrchestrator:
         skill_loader: SkillLoader | None = None,
         extra_tools: Sequence[ToolDefinition] = (),
         max_steps: int = 8,
+        auto_discover_tools: bool = False,
     ) -> None:
         self._auth_router = auth_router
         self._llm = llm
@@ -86,8 +87,15 @@ class AssistantOrchestrator:
         self._skill_loader = skill_loader
         self._extra_tools = list(extra_tools)
         self._max_steps = max_steps
+        self._auto_discover_tools = auto_discover_tools
 
     def _all_known_tools(self) -> list[ToolDefinition]:
+        if (
+            self._auto_discover_tools
+            and self._mcp_registry.clients
+            and not self._mcp_registry.all_tools()
+        ):
+            self._mcp_registry.discover_tools(ignore_unreachable=True)
         seen: dict[str, ToolDefinition] = {}
         for tool in self._mcp_registry.all_tools():
             seen[tool.name] = tool

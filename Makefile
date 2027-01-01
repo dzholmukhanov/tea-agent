@@ -1,4 +1,4 @@
-.PHONY: init oauth check up up-assistant up-media up-media-quicksync up-all down vpn-check vpn-update-servers recyclarr-sync test test-invariants lint security-check
+.PHONY: init oauth check up up-assistant up-assistant-only up-media up-media-quicksync up-all down vpn-check vpn-update-servers recyclarr-sync test test-invariants lint security-check
 
 PYTHON ?= python3
 COMPOSE ?= docker compose
@@ -14,6 +14,11 @@ check:
 
 up-assistant:
 	$(COMPOSE) --profile assistant up -d
+
+# Start only assistant + selected MCP service(s), e.g.:
+#   make up-assistant-only SERVICES="mcp-media"
+up-assistant-only:
+	$(COMPOSE) --profile assistant up -d --build --no-deps $(SERVICES) assistant
 
 up-media:
 	$(COMPOSE) --profile media up -d

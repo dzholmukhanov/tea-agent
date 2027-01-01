@@ -20,7 +20,7 @@ from .llm import (
     create_chat_model,
     enforce_privacy_defaults,
 )
-from .mcp_client import HTTPTransport, MCPToolRegistry
+from .mcp_client import HTTPTransport, MCPToolRegistry, parse_enabled_mcp_servers
 from .orchestrator import AssistantOrchestrator
 from .scheduler import AssistantScheduler, ScheduleConfig, load_schedules_config
 from .skills import SkillLoader
@@ -50,6 +50,8 @@ def build_app_from_env(
     http_transport: HTTPTransport | None = None,
     voice_transcriber: VoiceTranscriber | None = None,
     discover_tools: bool = False,
+    discovery_retries: int = 5,
+    discovery_retry_delay: float = 1.0,
 ) -> AssistantApp:
     """Construct an ``AssistantApp`` from environment variables."""
     if env is None:
@@ -72,7 +74,11 @@ def build_app_from_env(
     mcp_registry = MCPToolRegistry.from_env(source, transport=http_transport)
 
     if discover_tools:
-        mcp_registry.discover_tools(ignore_unreachable=True)
+        mcp_registry.discover_tools(
+            ignore_unreachable=True,
+            retries=discovery_retries,
+            retry_delay=discovery_retry_delay,
+        )
 
     llm_config = LLMConfig.from_env(source)
     if llm_backend is None:
@@ -85,6 +91,7 @@ def build_app_from_env(
         mcp_registry=mcp_registry,
         hitl_store=hitl_store,
         skill_loader=skill_loader,
+        auto_discover_tools=discover_tools,
     )
     gateway = TelegramGateway(
         auth_router=auth_router,
@@ -124,6 +131,7 @@ def _run_healthcheck(env: Mapping[str, str] | None = None) -> int:
     users_path = Path(source.get("USERS_CONFIG_PATH", "/config/users.yaml"))
     if users_path.is_file():
         AuthRouter.from_yaml_file(users_path)
+    parse_enabled_mcp_servers(source.get("ENABLED_MCP_SERVERS"))
     LLMConfig.from_env(source)
     return 0
 
@@ -158,6 +166,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         schedules_path = Path(os.environ.get("SCHEDULES_CONFIG_PATH", "/config/schedules.yaml"))
         if schedules_path.is_file():
             load_schedules_config(schedules_path)
+        parse_enabled_mcp_servers(os.environ.get("ENABLED_MCP_SERVERS"))
         LLMConfig.from_env(os.environ)
         logger.info("Configuration check passed.")
         return 0
@@ -168,6 +177,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     app = build_app_from_env(discover_tools=True)
+    logger.info(
+        "Assistant ready (provider=%s, model=%s, mcp_servers=%s, tools=%s)",
+        app.llm_config.provider,
+        app.llm_config.model,
+        sorted(app.mcp_registry.clients) or "(none)",
+        [t.name for t in app.mcp_registry.all_tools()] or "(none)",
+    )
     ap_scheduler: Any = None
     if app.scheduler is not None:
         ap_scheduler = app.scheduler.register_with_apscheduler()

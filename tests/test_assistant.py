@@ -33,23 +33,28 @@ from apps.assistant.hitl import (  # noqa: E402
     parse_approval_callback,
 )
 from apps.assistant.llm import (  # noqa: E402
+    LangChainModelAdapter,
     LLMConfig,
     LLMConfigError,
     LLMResponse,
     ToolCall,
     create_chat_model,
     enforce_privacy_defaults,
+    sanitize_tool_name,
+    sanitize_tool_parameters,
 )
 from apps.assistant.main import build_app_from_env, main  # noqa: E402
 from apps.assistant.mcp_client import (  # noqa: E402
     DEFAULT_MCP_ENDPOINTS,
     MCPClient,
+    MCPError,
     MCPForbiddenError,
     MCPHITLRequiredError,
     MCPInvalidArgsError,
     MCPToolRegistry,
     StdlibHTTPTransport,
     TransportResponse,
+    parse_enabled_mcp_servers,
 )
 from apps.assistant.orchestrator import AssistantOrchestrator  # noqa: E402
 from apps.assistant.scheduler import (  # noqa: E402
@@ -71,6 +76,7 @@ from apps.assistant.telegram_gateway import (  # noqa: E402
     OutgoingReply,
     TelegramGateway,
     VoiceAttachment,
+    _chunk_telegram_text,
 )
 
 USERS_EXAMPLE = REPO_ROOT / "config/users.example.yaml"
@@ -1096,3 +1102,257 @@ def test_build_app_from_env_and_cli_check_config(
     assert os.environ["LANGCHAIN_TRACING_V2"] == "false"
     assert os.environ["LANGSMITH_GATEWAY"] == ""
     assert main(["--check-config"]) == 0
+
+
+# ---------------------------------------------------------------------------
+# 11. Selective MCP Enabling, Startup Retry, & Live LangChain Tool Calling
+# ---------------------------------------------------------------------------
+
+
+def test_enabled_mcp_servers_filters_registry_and_validates_names() -> None:
+    assert parse_enabled_mcp_servers(None) is None
+    assert parse_enabled_mcp_servers("") is None
+    assert parse_enabled_mcp_servers("all") is None
+    assert parse_enabled_mcp_servers("*") is None
+    assert parse_enabled_mcp_servers("none") == set()
+    assert parse_enabled_mcp_servers("media") == {"media"}
+    assert parse_enabled_mcp_servers("mcp-media, weather") == {"media", "weather"}
+
+    with pytest.raises(ValueError, match="Unsupported server"):
+        parse_enabled_mcp_servers("media,bogus")
+
+    media_only = MCPToolRegistry.from_env({"ENABLED_MCP_SERVERS": "media"})
+    assert list(media_only.clients) == ["media"]
+    assert media_only.clients["media"].base_url == DEFAULT_MCP_ENDPOINTS["media"]
+
+    chat_only = MCPToolRegistry.from_env({"ENABLED_MCP_SERVERS": "none"})
+    assert chat_only.clients == {}
+
+    media_and_cart = MCPToolRegistry.from_env(
+        {"ENABLED_MCP_SERVERS": "media,cart", "MCP_CART_URL": "http://cart-worker:8005"}
+    )
+    assert set(media_and_cart.clients) == {"media", "cart"}
+
+
+def test_mcp_discover_tools_retries_and_orchestrator_lazy_rediscovery() -> None:
+    attempts = {"count": 0}
+    sleeps: list[float] = []
+
+    def flaky_handler(method: str, url: str, _body: Any) -> TransportResponse:
+        if method == "GET" and url.endswith("/tools"):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise MCPError("Connection refused", code="NETWORK_ERROR")
+            return TransportResponse(
+                200,
+                json.dumps(
+                    {
+                        "tools": [
+                            {
+                                "name": "media.search_movies",
+                                "scope": "shared",
+                                "description": "Search movies",
+                            }
+                        ]
+                    }
+                ).encode("utf-8"),
+            )
+        return TransportResponse(404, b'{"ok": false}')
+
+    transport = FakeTransport(flaky_handler)
+    registry = MCPToolRegistry.from_env({"ENABLED_MCP_SERVERS": "media"}, transport=transport)
+    discovered = registry.discover_tools(
+        ignore_unreachable=True,
+        retries=3,
+        retry_delay=0.25,
+        sleep_fn=sleeps.append,
+    )
+    assert [t.name for t in discovered] == ["media.search_movies"]
+    assert attempts["count"] == 2
+    assert sleeps == [0.25]
+
+    # Lazy rediscovery inside orchestrator when startup discovery initially saw 0 tools
+    lazy_attempts = {"count": 0}
+
+    def lazy_handler(method: str, url: str, _body: Any) -> TransportResponse:
+        if method == "GET" and url.endswith("/tools"):
+            lazy_attempts["count"] += 1
+            return TransportResponse(
+                200,
+                b'{"tools": [{"name": "media.search_movies", "scope": "shared"}]}',
+            )
+        return TransportResponse(404, b'{"ok": false}')
+
+    lazy_registry = MCPToolRegistry.from_env(
+        {"ENABLED_MCP_SERVERS": "media"}, transport=FakeTransport(lazy_handler)
+    )
+    router = AuthRouter.from_yaml_file(USERS_EXAMPLE)
+    llm = ScriptedLLM([LLMResponse(content="Found Dune.")])
+    with HITLStore(":memory:") as store:
+        orch = AssistantOrchestrator(
+            auth_router=router,
+            llm=llm,
+            mcp_registry=lazy_registry,
+            hitl_store=store,
+            auto_discover_tools=True,
+        )
+        ctx = router.authorize_message(100000001, 100000001, "private")
+        state = orch.handle_turn(ctx, "Search Dune")
+        assert state.status == "completed"
+        assert lazy_attempts["count"] == 1
+        assert llm.calls[0]["tool_names"] == ["media.search_movies"]
+
+
+def test_langchain_adapter_sanitizes_tool_names_schemas_messages_and_thinking_blocks() -> None:
+    assert sanitize_tool_name("media.search_movies") == "media__search_movies"
+    assert sanitize_tool_name("123.bad/name") == "t_123__bad_name"
+
+    raw_schema = {
+        "type": "object",
+        "required": ["query", "nonexistent"],
+        "additionalProperties": False,
+        "properties": {
+            "query": {"type": "string", "minLength": 1, "maxLength": 200, "description": "Title"},
+            "year": {"type": "integer", "minimum": 1888, "maximum": 2100},
+        },
+    }
+    cleaned = sanitize_tool_parameters(raw_schema)
+    assert cleaned == {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+            "query": {"type": "string", "description": "Title"},
+            "year": {"type": "integer"},
+        },
+    }
+    assert sanitize_tool_parameters({}) == {"type": "object", "properties": {}}
+
+    class FakeSystemMessage:
+        def __init__(self, content: str) -> None:
+            self.kind = "system"
+            self.content = content
+
+    class FakeHumanMessage:
+        def __init__(self, content: str) -> None:
+            self.kind = "human"
+            self.content = content
+
+    class FakeAIMessage:
+        def __init__(self, content: str, tool_calls: list[dict[str, Any]] | None = None) -> None:
+            self.kind = "ai"
+            self.content = content
+            self.tool_calls = tool_calls or []
+
+    class FakeToolMessage:
+        def __init__(self, content: str, tool_call_id: str, name: str) -> None:
+            self.kind = "tool"
+            self.content = content
+            self.tool_call_id = tool_call_id
+            self.name = name
+
+    fake_lc_messages = SimpleNamespace(
+        SystemMessage=FakeSystemMessage,
+        HumanMessage=FakeHumanMessage,
+        AIMessage=FakeAIMessage,
+        ToolMessage=FakeToolMessage,
+    )
+
+    bound_schemas: list[Any] = []
+    invoked_messages: list[list[Any]] = []
+    responses = [
+        SimpleNamespace(
+            content=[
+                {"type": "thinking", "thinking": "internal chain of thought"},
+                {"type": "text", "text": ""},
+            ],
+            tool_calls=[
+                {"id": "call-1", "name": "media__search_movies", "args": {"query": "Dune"}}
+            ],
+        ),
+        SimpleNamespace(
+            content=[
+                {"type": "thinking", "thinking": "hidden"},
+                {"type": "text", "text": "Found Dune (2021)."},
+            ],
+            tool_calls=[],
+        ),
+    ]
+
+    class FakeChatModel:
+        def bind_tools(self, schemas: list[dict[str, Any]]) -> Any:
+            bound_schemas.append(schemas)
+            return self
+
+        def invoke(self, lc_messages: list[Any]) -> Any:
+            invoked_messages.append(lc_messages)
+            return responses.pop(0)
+
+    adapter = LangChainModelAdapter(
+        FakeChatModel(),
+        importer=lambda mod: fake_lc_messages if mod == "langchain_core.messages" else None,
+    )
+    media_tool = ToolDefinition(
+        name="media.search_movies",
+        scope="shared",
+        description="Search movies via Seerr",
+        server="media",
+        input_schema=raw_schema,
+    )
+
+    first = adapter.generate(
+        [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "Search Dune"},
+        ],
+        [media_tool],
+    )
+    # Tool schema bound to provider uses sanitized alias and Gemini-safe schema
+    assert bound_schemas[0][0]["function"]["name"] == "media__search_movies"
+    assert "minLength" not in bound_schemas[0][0]["function"]["parameters"]["properties"]["query"]
+    # Returned tool call is mapped back to canonical dotted MCP tool name
+    assert first.content == ""
+    assert first.tool_calls == (
+        ToolCall(id="call-1", name="media.search_movies", arguments={"query": "Dune"}),
+    )
+
+    second = adapter.generate(
+        [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "Search Dune"},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {"id": "call-1", "name": "media.search_movies", "arguments": {"query": "Dune"}}
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call-1",
+                "name": "media.search_movies",
+                "content": '{"results": [{"tmdb_id": 438631, "title": "Dune"}]}',
+            },
+        ],
+        [media_tool],
+    )
+    # Multi-step history uses proper LangChain message classes with aliased tool names
+    step2_msgs = invoked_messages[1]
+    assert [m.kind for m in step2_msgs] == ["system", "human", "ai", "tool"]
+    assert step2_msgs[2].tool_calls[0]["name"] == "media__search_movies"
+    assert step2_msgs[2].tool_calls[0]["id"] == "call-1"
+    assert step2_msgs[3].tool_call_id == "call-1"
+    assert step2_msgs[3].name == "media__search_movies"
+    # Thinking blocks are stripped from final user-facing text
+    assert second.content == "Found Dune (2021)."
+    assert second.tool_calls == ()
+
+
+def test_chunk_telegram_text_splits_long_messages() -> None:
+    assert _chunk_telegram_text("") == ["Done."]
+    assert _chunk_telegram_text("short") == ["short"]
+    long_text = "\n".join(f"Movie {i}: description text here" for i in range(40))
+    chunks = _chunk_telegram_text(long_text, max_length=200)
+    assert len(chunks) > 1
+    assert all(len(c) <= 200 for c in chunks)
+    assert "Movie 0:" in chunks[0]
+    assert "Movie 39:" in chunks[-1]

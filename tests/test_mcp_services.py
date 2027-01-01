@@ -618,6 +618,9 @@ class TestSeerrClient:
         filtered = client.search_movies(query="In", year=2010)
         assert [m.tmdb_id for m in filtered] == [27205]
 
+        client.search_movies(query="Dune Part Two")
+        assert calls[-1]["url"] == "http://seerr:5055/api/v1/search?query=Dune%20Part%20Two"
+
     def test_request_movie_sends_exact_seerr_payload_and_api_key(self) -> None:
         calls: list[dict[str, Any]] = []
 

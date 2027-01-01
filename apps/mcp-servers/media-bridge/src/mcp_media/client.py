@@ -237,7 +237,7 @@ class SeerrClient:
     ) -> dict[str, Any]:
         url = f"{self._base_url}{path}"
         if query_params:
-            url = f"{url}?{urllib.parse.urlencode(query_params)}"
+            url = f"{url}?{urllib.parse.urlencode(query_params, quote_via=urllib.parse.quote)}"
 
         encoded_body = json.dumps(json_body).encode("utf-8") if json_body is not None else None
         headers = self._build_headers(has_body=encoded_body is not None)

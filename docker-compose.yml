@@ -89,6 +89,7 @@ services:
       MCP_WEATHER_URL: "http://mcp-weather:8003"
       MCP_MEDIA_URL: "http://mcp-media:8004"
       MCP_CART_URL: "${MCP_CART_URL:-}"
+      ENABLED_MCP_SERVERS: "${ENABLED_MCP_SERVERS:-}"
     volumes:
       # Mount only the non-secret routing/schedule YAMLs so assistant never sees config/tokens/
       - ./config/users.yaml:/config/users.yaml:ro

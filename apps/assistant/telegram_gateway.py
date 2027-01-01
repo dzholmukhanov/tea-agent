@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import logging
 from dataclasses import dataclass
@@ -21,6 +22,29 @@ from .mcp_client import MCPError
 from .orchestrator import AssistantOrchestrator
 
 logger = logging.getLogger(__name__)
+
+MAX_TELEGRAM_MESSAGE_LENGTH = 4000
+
+
+def _chunk_telegram_text(text: str, max_length: int = MAX_TELEGRAM_MESSAGE_LENGTH) -> list[str]:
+    """Split a reply into Telegram-safe chunks without breaking short messages."""
+    if not text:
+        return ["Done."]
+    if len(text) <= max_length:
+        return [text]
+    chunks: list[str] = []
+    remaining = text
+    while len(remaining) > max_length:
+        split_at = remaining.rfind("\n", 0, max_length)
+        if split_at <= 0:
+            split_at = remaining.rfind(" ", 0, max_length)
+        if split_at <= 0:
+            split_at = max_length
+        chunks.append(remaining[:split_at].rstrip())
+        remaining = remaining[split_at:].lstrip()
+    if remaining:
+        chunks.append(remaining)
+    return chunks or ["Done."]
 
 
 @dataclass(frozen=True)
@@ -244,17 +268,33 @@ def build_telegram_application(bot_token: str, gateway: TelegramGateway) -> Any:
                 audio_bytes=audio_bytes,
             )
 
-        reply = gateway.handle_message(
-            IncomingMessage(
-                telegram_user_id=int(user.id),
-                chat_id=int(chat.id),
-                chat_type=str(chat.type),
-                text=getattr(msg, "text", None),
-                voice=voice_attachment,
-            )
+        incoming = IncomingMessage(
+            telegram_user_id=int(user.id),
+            chat_id=int(chat.id),
+            chat_type=str(chat.type),
+            text=getattr(msg, "text", None),
+            voice=voice_attachment,
         )
+        try:
+            reply = await asyncio.to_thread(gateway.handle_message, incoming)
+        except Exception:
+            logger.exception(
+                "Unhandled error while processing Telegram message from user=%s chat=%s",
+                user.id,
+                chat.id,
+            )
+            await msg.reply_text(
+                "Sorry, something went wrong while handling your request. "
+                "Please check the assistant logs."
+            )
+            return
+
         if reply.authorized:
-            await msg.reply_text(reply.text, reply_markup=_to_markup(reply.inline_keyboard))
+            chunks = _chunk_telegram_text(reply.text)
+            markup = _to_markup(reply.inline_keyboard)
+            for idx, chunk in enumerate(chunks):
+                is_last = idx == len(chunks) - 1
+                await msg.reply_text(chunk, reply_markup=markup if is_last else None)
 
     async def _on_callback(update: Any, _context: Any) -> None:
         query = update.callback_query
@@ -263,15 +303,26 @@ def build_telegram_application(bot_token: str, gateway: TelegramGateway) -> Any:
         if query is None or user is None or chat is None:
             return
         await query.answer()
-        reply = gateway.handle_callback(
-            IncomingCallback(
-                telegram_user_id=int(user.id),
-                chat_id=int(chat.id),
-                chat_type=str(chat.type),
-                callback_data=str(query.data or ""),
-                message_id=getattr(query.message, "message_id", None),
-            )
+        incoming = IncomingCallback(
+            telegram_user_id=int(user.id),
+            chat_id=int(chat.id),
+            chat_type=str(chat.type),
+            callback_data=str(query.data or ""),
+            message_id=getattr(query.message, "message_id", None),
         )
+        try:
+            reply = await asyncio.to_thread(gateway.handle_callback, incoming)
+        except Exception:
+            logger.exception(
+                "Unhandled error while processing Telegram callback from user=%s chat=%s",
+                user.id,
+                chat.id,
+            )
+            await query.edit_message_text(
+                "Sorry, something went wrong while processing that action."
+            )
+            return
+
         if reply.authorized:
             await query.edit_message_text(reply.text)
 

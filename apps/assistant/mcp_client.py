@@ -13,13 +13,17 @@ from __future__ import annotations
 
 import http.client
 import json
+import logging
 import os
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 from urllib.parse import quote, urlsplit
 
 from .auth import ExecutionContext, ToolDefinition
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MCP_ENDPOINTS: dict[str, str] = {
     "gmail": "http://mcp-gmail:8001",
@@ -38,6 +42,46 @@ MCP_ENV_VARS: dict[str, str] = {
 OPTIONAL_MCP_ENV_VARS: dict[str, str] = {
     "cart": "MCP_CART_URL",
 }
+
+KNOWN_MCP_SERVERS: frozenset[str] = frozenset(DEFAULT_MCP_ENDPOINTS) | frozenset(
+    OPTIONAL_MCP_ENV_VARS
+)
+
+
+def parse_enabled_mcp_servers(raw: str | None) -> set[str] | None:
+    """Parse ``ENABLED_MCP_SERVERS`` into a normalized set of server names.
+
+    Returns ``None`` when unset, empty, ``"all"``, or ``"*"`` (meaning enable
+    all default MCP servers plus any configured optional servers). Returns an
+    empty set when explicitly set to ``"none"``.
+    """
+    if raw is None:
+        return None
+    stripped = raw.strip()
+    if not stripped or stripped.lower() in {"all", "*"}:
+        return None
+    if stripped.lower() == "none":
+        return set()
+
+    selected: set[str] = set()
+    unknown: list[str] = []
+    for token in stripped.split(","):
+        name = token.strip().lower()
+        if not name:
+            continue
+        if name.startswith("mcp-"):
+            name = name[len("mcp-") :]
+        if name not in KNOWN_MCP_SERVERS:
+            unknown.append(name)
+        else:
+            selected.add(name)
+
+    if unknown:
+        raise ValueError(
+            f"Unsupported server(s) in ENABLED_MCP_SERVERS: {', '.join(sorted(unknown))}. "
+            f"Expected a comma-separated subset of {sorted(KNOWN_MCP_SERVERS)} (or 'all'/'none')."
+        )
+    return selected
 
 
 class MCPError(RuntimeError):
@@ -271,8 +315,11 @@ class MCPToolRegistry:
         timeout: float = 15.0,
     ) -> MCPToolRegistry:
         source = os.environ if env is None else env
+        enabled = parse_enabled_mcp_servers(source.get("ENABLED_MCP_SERVERS"))
         clients: dict[str, MCPClient] = {}
         for server_name, default_url in DEFAULT_MCP_ENDPOINTS.items():
+            if enabled is not None and server_name not in enabled:
+                continue
             env_key = MCP_ENV_VARS[server_name]
             url = source.get(env_key, "").strip() or default_url
             clients[server_name] = MCPClient(
@@ -282,6 +329,8 @@ class MCPToolRegistry:
                 timeout=timeout,
             )
         for server_name, env_key in OPTIONAL_MCP_ENV_VARS.items():
+            if enabled is not None and server_name not in enabled:
+                continue
             opt_url = source.get(env_key, "").strip()
             if opt_url:
                 clients[server_name] = MCPClient(
@@ -308,17 +357,50 @@ class MCPToolRegistry:
                 input_schema=tool.input_schema,
             )
 
-    def discover_tools(self, *, ignore_unreachable: bool = False) -> list[ToolDefinition]:
+    def discover_tools(
+        self,
+        *,
+        ignore_unreachable: bool = False,
+        retries: int = 1,
+        retry_delay: float = 0.0,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ) -> list[ToolDefinition]:
+        attempts = max(1, int(retries))
+        pending: list[tuple[str, MCPClient]] = list(self._clients.items())
         discovered: list[ToolDefinition] = []
-        for server_name, client in self._clients.items():
-            try:
-                server_tools = client.list_tools()
-            except MCPError:
-                if not ignore_unreachable:
-                    raise
-                continue
-            self.register_tools(server_name, server_tools)
-            discovered.extend(server_tools)
+
+        for attempt in range(attempts):
+            still_pending: list[tuple[str, MCPClient]] = []
+            for server_name, client in pending:
+                try:
+                    server_tools = client.list_tools()
+                except MCPError as exc:
+                    if attempt + 1 < attempts:
+                        still_pending.append((server_name, client))
+                        continue
+                    if not ignore_unreachable:
+                        raise
+                    logger.warning(
+                        "MCP server %s (%s) unreachable during tool discovery: %s",
+                        server_name,
+                        client.base_url,
+                        exc,
+                    )
+                    continue
+                self.register_tools(server_name, server_tools)
+                discovered.extend(server_tools)
+                logger.info(
+                    "Discovered %d tool(s) from MCP server %s: %s",
+                    len(server_tools),
+                    server_name,
+                    ", ".join(t.name for t in server_tools) or "(none)",
+                )
+            if not still_pending:
+                break
+            pending = still_pending
+            if retry_delay > 0:
+                sleep_fn(retry_delay)
+
         return discovered
 
     def all_tools(self) -> list[ToolDefinition]:
